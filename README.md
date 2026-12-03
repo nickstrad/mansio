@@ -196,6 +196,12 @@ for `find` (IR v1.1), and a query optimizer are not included. Handlers are stati
 caller's process; the server never runs application code. `playerId` in the sample is supplied by the caller,
 not a verified identity.
 
+## Engineering standards
+
+Use the [Go and TypeScript engineering standards](docs/standards/engineering.md) when changing the local
+slice. The [agent workbench guide](docs/standards/agent-work.md) describes evidence and handoffs for delegated
+work.
+
 ## Architecture diagrams site
 
 [`docs/pages/`](docs/pages/README.md) is an interactive C4 viewer of this repo's architecture, rendered from

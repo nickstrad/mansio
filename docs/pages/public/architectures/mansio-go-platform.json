@@ -1162,57 +1162,57 @@
       "id": "src-sdk",
       "title": "SDK client",
       "path": "sdk/client.ts",
-      "revision": "18bfffd876fb7d89623d0938de3b29affd3518d9",
-      "url": "https://github.com/nickstrad/mansio/blob/18bfffd876fb7d89623d0938de3b29affd3518d9/sdk/client.ts"
+      "revision": "85d074cd04a395d76309cd12bedaeed822deb00c",
+      "url": "https://github.com/nickstrad/mansio/blob/85d074cd04a395d76309cd12bedaeed822deb00c/sdk/client.ts"
     },
     {
       "id": "src-wire",
       "title": "Document operation transport",
       "path": "sdk/transport.ts",
-      "revision": "18bfffd876fb7d89623d0938de3b29affd3518d9",
-      "url": "https://github.com/nickstrad/mansio/blob/18bfffd876fb7d89623d0938de3b29affd3518d9/sdk/transport.ts"
+      "revision": "85d074cd04a395d76309cd12bedaeed822deb00c",
+      "url": "https://github.com/nickstrad/mansio/blob/85d074cd04a395d76309cd12bedaeed822deb00c/sdk/transport.ts"
     },
     {
       "id": "src-agent",
       "title": "Agent entry point",
       "path": "server/cmd/agentd/main.go",
-      "revision": "18bfffd876fb7d89623d0938de3b29affd3518d9",
-      "url": "https://github.com/nickstrad/mansio/blob/18bfffd876fb7d89623d0938de3b29affd3518d9/server/cmd/agentd/main.go"
+      "revision": "85d074cd04a395d76309cd12bedaeed822deb00c",
+      "url": "https://github.com/nickstrad/mansio/blob/85d074cd04a395d76309cd12bedaeed822deb00c/server/cmd/agentd/main.go"
     },
     {
       "id": "src-ops",
       "title": "Request pipeline",
       "path": "server/internal/front/ops.go",
-      "revision": "18bfffd876fb7d89623d0938de3b29affd3518d9",
-      "url": "https://github.com/nickstrad/mansio/blob/18bfffd876fb7d89623d0938de3b29affd3518d9/server/internal/front/ops.go"
+      "revision": "85d074cd04a395d76309cd12bedaeed822deb00c",
+      "url": "https://github.com/nickstrad/mansio/blob/85d074cd04a395d76309cd12bedaeed822deb00c/server/internal/front/ops.go"
     },
     {
       "id": "src-actor",
       "title": "SQLite actor",
       "path": "server/internal/actor/actor.go",
-      "revision": "18bfffd876fb7d89623d0938de3b29affd3518d9",
-      "url": "https://github.com/nickstrad/mansio/blob/18bfffd876fb7d89623d0938de3b29affd3518d9/server/internal/actor/actor.go"
+      "revision": "85d074cd04a395d76309cd12bedaeed822deb00c",
+      "url": "https://github.com/nickstrad/mansio/blob/85d074cd04a395d76309cd12bedaeed822deb00c/server/internal/actor/actor.go"
     },
     {
       "id": "src-exec",
       "title": "Document executor",
       "path": "server/internal/docexec/exec.go",
-      "revision": "18bfffd876fb7d89623d0938de3b29affd3518d9",
-      "url": "https://github.com/nickstrad/mansio/blob/18bfffd876fb7d89623d0938de3b29affd3518d9/server/internal/docexec/exec.go"
+      "revision": "85d074cd04a395d76309cd12bedaeed822deb00c",
+      "url": "https://github.com/nickstrad/mansio/blob/85d074cd04a395d76309cd12bedaeed822deb00c/server/internal/docexec/exec.go"
     },
     {
       "id": "src-log",
       "title": "Agent request events",
       "path": "server/cmd/agentd/events.go",
-      "revision": "18bfffd876fb7d89623d0938de3b29affd3518d9",
-      "url": "https://github.com/nickstrad/mansio/blob/18bfffd876fb7d89623d0938de3b29affd3518d9/server/cmd/agentd/events.go"
+      "revision": "85d074cd04a395d76309cd12bedaeed822deb00c",
+      "url": "https://github.com/nickstrad/mansio/blob/85d074cd04a395d76309cd12bedaeed822deb00c/server/cmd/agentd/events.go"
     },
     {
       "id": "src-cache",
       "title": "SDK document cache",
       "path": "sdk/cache.ts",
-      "revision": "18bfffd876fb7d89623d0938de3b29affd3518d9",
-      "url": "https://github.com/nickstrad/mansio/blob/18bfffd876fb7d89623d0938de3b29affd3518d9/sdk/cache.ts"
+      "revision": "85d074cd04a395d76309cd12bedaeed822deb00c",
+      "url": "https://github.com/nickstrad/mansio/blob/85d074cd04a395d76309cd12bedaeed822deb00c/sdk/cache.ts"
     }
   ],
   "terms": []
