@@ -58,28 +58,6 @@ func (r *run) sequence() (int64, error) {
 	return r.seq, nil
 }
 
-// The sequence's floor (spec §6.5). Like _version (version.go), the sequence must not count on from a restored
-// value: a database rolled back by a kill -9 would answer the lost mutations' sequences again, for other
-// states, and a client that ran a find before the crash would pass its assert {unchangedSince} against a table
-// holding other documents than the ones it saw. So the sequence takes the incarnation's floor (State.Floor,
-// the one _version takes), and three rules keep a sequence the name of one state for good:
-//
-//   - a mutation that changes a row leaves max(seq + 1, floor): what a restored database answers is above
-//     every sequence any earlier incarnation answered (floor), lost ones included;
-//   - the first such mutation of an incarnation (the one that finds the sequence below the floor) marks every
-//     table changed at the floor, not only the ones it wrote. A table not written since the restore keeps the
-//     last change the file has, which is at most the restored sequence: without the mark, a guard taken on
-//     lost state (a sequence between the restored one and the floor) would hold against it;
-//   - until that mutation, such a guard names a sequence above the database's own, and that is a conflict by
-//     itself (unreached): the database never reached it, so what the client saw is not what is here.
-//
-// The price: a guard taken before a restart conflicts once after it, also when the restart lost nothing (the
-// lost range cannot be told from the kept one once the sequence has moved on; a client reads again). The
-// limits are the version floor's (no floor without a store; 2^21 stamps; an operator restore is not seen).
-
-// next is the sequence a mutation that changes a row leaves, seq being the one it started from.
-func (r *run) next(seq int64) int64 { return max(seq+1, int64(r.st.Floor)) }
-
 // assertTable is an assert without an id (spec §5.5): the table's last change must not be after since, and
 // the database must have reached since. A row this request changed counts as changed at the sequence the
 // request will leave.
@@ -96,14 +74,13 @@ func (r *run) assertTable(op *ir.AssertTable) error {
 
 // unchangedSince reports whether op's precondition holds as the request sees its table now, and the table's
 // last change, seq being the sequence the request started from. It does not hold when the table changed
-// after op.Since, nor when op.Since is a sequence the database has not reached (only a state lost in a
-// rollback can have answered it).
+// after op.Since, nor when op.Since is a sequence the database has not reached.
 //
 //	pre: seq is r.sequence()'s answer
 func (r *run) unchangedSince(op *ir.AssertTable, seq int64) (changed int64, holds bool) {
 	changed = r.tables[op.Table]
 	if r.touched[op.Table] {
-		changed = r.next(seq)
+		changed = seq + 1
 	}
 	return changed, changed <= op.Since && op.Since <= seq
 }
@@ -115,16 +92,11 @@ func (r *run) commitSequence() (int64, error) {
 	if err != nil || len(r.touched) == 0 {
 		return seq, err
 	}
-	next := r.next(seq)
+	next := seq + 1
 	if next > ir.MaxSafeInteger {
-		return 0, storage(fmt.Errorf("docexec: no commit sequence is left to issue (the database is at %d, its floor at %.0f); nothing written", seq, r.st.Floor))
+		return 0, storage(fmt.Errorf("docexec: no commit sequence is left to issue (the database is at %d); nothing written", seq))
 	}
-	var names []string
-	if seq < int64(r.st.Floor) {
-		names = slices.Clone(r.s.Names()) // the incarnation's first change: every table counts as changed
-	} else {
-		names = slices.Collect(maps.Keys(r.touched))
-	}
+	names := slices.Collect(maps.Keys(r.touched))
 	slices.Sort(names) // one statement text per number of tables, whatever the map's order
 	sql, args := changesUpsert, []any{"", next}
 	for _, name := range names {

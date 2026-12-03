@@ -1,6 +1,9 @@
 {
   "nodeModulesDir": "auto",
-  "exclude": ["server/", "agent-work/"],
+  "exclude": [
+    "server/",
+    "agent-work/"
+  ],
   "compilerOptions": {
     "strict": true
   },
@@ -17,9 +20,8 @@
     "ci": "deno task fmt:check && deno task lint && deno task check && deno task test && deno task test:prop",
     "go:ci": "cd server && test -z \"$(gofmt -l .)\" && go vet ./... && go test -race ./... && go test -tags noassert ./...",
     "ci:all": "deno task ci && deno task go:ci",
-    "platform:smoke": "deno run --allow-net --allow-read --allow-env scripts/platform/smoke.ts",
+    "demo": "deno run --allow-read=.mansio --allow-write=.mansio --allow-net=127.0.0.1:7070 scripts/local-demo.ts",
     "e2e": "deno run -A tests/e2e/platform/main.ts",
-    "sim:swarm": "server/scripts/sim-swarm.sh",
     "explain": "deno run scripts/explain.ts",
     "perf:smoke": "sh -c 'RUN_ID=\"${K6_RUN_ID:-k6-smoke}\"; mkdir -p \"logs/k6/$RUN_ID\" && K6_RUN_ID=\"$RUN_ID\" k6 run --out \"json=logs/k6/$RUN_ID/raw.json\" perf/smoke.js'",
     "perf:load": "k6 run perf/mutation_load.js",

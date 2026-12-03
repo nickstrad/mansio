@@ -89,7 +89,7 @@ type Claims struct {
 	DBID  string // immutable database id
 	VM    string // audience: the VM that owns the database
 	Epoch uint64 // placement epoch; must match the agent's durable state
-	Gen   uint64 // generation of the database at the epoch
+	Gen   uint64 // reserved field in the v1 wire format
 	Sub   string // principal
 	Perms Perm
 	IAT   int64 // issued at

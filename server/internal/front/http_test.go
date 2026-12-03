@@ -123,7 +123,7 @@ func TestHTTPStatusesAndHeaders(t *testing.T) {
 // ones), never one ERROR per request: an unavailable dependency is not a bug.
 func TestHTTPUnavailableLogsSampledWarn(t *testing.T) {
 	r, srv, log := newHTTP(t, front.Config{})
-	r.ex.Set(func(e *fronttest.Executor) { e.Err = fmt.Errorf("%w: s3 down", front.ErrUnavailable) })
+	r.ex.Set(func(e *fronttest.Executor) { e.Err = fmt.Errorf("%w: database unavailable", front.ErrUnavailable) })
 	bearer := "Bearer " + r.tok(t, "db-1", nil)
 	const n = 20
 	for range n {
@@ -150,7 +150,7 @@ func TestHTTPUnavailableLogsSampledWarn(t *testing.T) {
 		t.Fatalf("%d WARN lines for %d requests over two seconds, want %d:\n%s", len(warns), n+1, front.UnavailableLogPerSecond+1, log.String())
 	}
 	if w := warns[len(warns)-1]; w["event"] != "FRONT.UNAVAILABLE" || w["suppressed"] != float64(n-front.UnavailableLogPerSecond) ||
-		!strings.Contains(w["error"].(string), "s3 down") {
+		!strings.Contains(w["error"].(string), "database unavailable") {
 		t.Fatalf("last WARN line %v", w)
 	}
 }

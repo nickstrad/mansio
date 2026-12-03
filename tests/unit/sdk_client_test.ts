@@ -1,7 +1,7 @@
 /**
  * The SDK client against an in-memory `/v1/ops` (`sdk_model.ts`), through the real HTTP transport
  * (a fake `fetch`): what the sample app's handlers send, the handler-retry model (derived vs app
- * conflicts, duplicates, lost replies, shed, budget), routing (static tokens, the locator), and the
+ * conflicts, duplicates, lost replies, shed, budget), static endpoint and ticket handling, and the
  * ticket and id formats. Pure: no server, no SQLite.
  */
 import assert from "node:assert/strict";
@@ -420,84 +420,6 @@ Deno.test("sdk: a token function is asked per kind and again after ticket_invali
   const moved = await either(owner.query("getGame", { gameId: "g1" }));
   assert.ok(Either.isLeft(moved) && moved.left instanceof Unavailable);
   assert.equal(moved.left.code, "wrong_owner");
-});
-
-Deno.test("sdk: the locator route re-resolves with min_epoch after wrong_owner and caches the route", async () => {
-  const model = new Model();
-  model.seed("games", [game("g1", 1)]);
-  const resolves: unknown[] = [];
-  const fetchFn: typeof fetch = ((url: string, init: RequestInit) => {
-    if (url === "http://controld.test/v1/resolve") {
-      const body = JSON.parse(String(init.body));
-      resolves.push(body);
-      assert.equal(new Headers(init.headers).get("authorization"), "Bearer mansio_k");
-      const epoch = body.min_epoch ?? 1;
-      return Promise.resolve(Response.json({
-        code: "ok",
-        db: "acme:tic-tac-toe",
-        vm: `vm-${epoch}`,
-        endpoint: `agent-${epoch}.test:7070`,
-        epoch,
-        ticket: `ticket-${epoch}`,
-        ttl_ms: 60_000,
-      }));
-    }
-    if (url.startsWith("http://agent-1.test:7070/")) {
-      return Promise.resolve(
-        Response.json({ error: { tag: "wrong_owner", message: "moved" } }, { status: 421 }),
-      );
-    }
-    assert.equal(url, "http://agent-2.test:7070/v1/ops");
-    assert.equal(new Headers(init.headers).get("authorization"), "Bearer ticket-2");
-    return modelFetch(model)(url, init);
-  }) as typeof fetch;
-  const client = createClient({
-    functions,
-    schema,
-    tenant: "acme",
-    app: "tic-tac-toe",
-    locator: { url: "http://controld.test", apiKey: "mansio_k", create: true },
-    fetch: fetchFn,
-    sleep: () => Effect.void,
-  });
-  assert.equal((await Effect.runPromise(client.query("getGame", { gameId: "g1" })))?._id, "g1");
-  await Effect.runPromise(client.query("getGame", { gameId: "g1" }));
-  assert.deepEqual(resolves, [
-    { tenant: "acme", app: "tic-tac-toe", create: true },
-    { tenant: "acme", app: "tic-tac-toe", create: true, min_epoch: 2 },
-  ]);
-});
-
-Deno.test("sdk: with an edge, the locator route sends every request to the edge with the ticket", async () => {
-  const model = new Model();
-  model.seed("games", [game("g1", 1)]);
-  const seen: string[] = [];
-  const fetchFn: typeof fetch = ((url: string, init: RequestInit) => {
-    if (url === "http://controld.test/v1/resolve") {
-      return Promise.resolve(Response.json({
-        code: "ok",
-        db: "acme:tic-tac-toe",
-        vm: "vm-a",
-        endpoint: "agent-a.test:7070",
-        epoch: 1,
-        ticket: "ticket-a",
-        ttl_ms: 60_000,
-      }));
-    }
-    seen.push(`${url} ${new Headers(init.headers).get("authorization")}`);
-    return modelFetch(model)(url, init);
-  }) as typeof fetch;
-  const client = createClient({
-    functions,
-    schema,
-    tenant: "acme",
-    app: "tic-tac-toe",
-    locator: { url: "http://controld.test", apiKey: "mansio_k", edge: "https://edge.test/" },
-    fetch: fetchFn,
-    sleep: () => Effect.void,
-  });
-  assert.equal((await Effect.runPromise(client.query("getGame", { gameId: "g1" })))?._id, "g1");
-  assert.deepEqual(seen, ["https://edge.test/v1/ops Bearer ticket-a"]);
 });
 
 Deno.test("sdk: createPromiseClient rejects with the ClientError itself", async () => {

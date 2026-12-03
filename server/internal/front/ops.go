@@ -14,7 +14,6 @@ import (
 	"github.com/nickstrad/mansio/server/internal/docexec/docactor"
 	"github.com/nickstrad/mansio/server/internal/ir"
 	"github.com/nickstrad/mansio/server/internal/panicx"
-	"github.com/nickstrad/mansio/server/internal/slots"
 	"github.com/nickstrad/mansio/server/internal/ticket"
 )
 
@@ -60,40 +59,17 @@ type OpsConfig struct {
 	IDs det.IDGen
 	// SchemaCache bounds the decoded schemas kept (docexec.NewSchemas); default 256.
 	SchemaCache int
-	// Credentials, if set, accepts bearers that are not tickets (Credentials). Such a request reaches the
-	// database credential-tenant ':' db.app at CredentialEpoch with read and write permission (single node:
-	// static mode's default_epoch).
-	Credentials     Credentials
-	CredentialEpoch uint64
-	// CredentialPlace, if set, replaces CredentialEpoch: the epoch and generation a credential request for db
-	// runs at (single-node durable mode: the owner table's, claiming or creating db first). It is called after
-	// the credential and the schema are checked. Errors are answered as they are (ErrUnknownDB, ErrUnavailable,
-	// QuotaError, ...).
-	CredentialPlace func(ctx context.Context, db string) (epoch, gen uint64, err error)
-	// VerifySlots bounds credential requests inside their checks at once: Credentials.Authenticate, the schema
-	// lookup and CredentialPlace may each call a remote store, and they run before admission. A request that
-	// finds no free slot is shed at once, never queued (the edge's verify slots are the same shape). A warm
-	// request holds its slot for microseconds. Default 64.
-	VerifySlots int
 	// Observer, if set, receives every /v1/ops request's trace from the HTTP adapter (opstrace.go).
 	Observer OpsObserver
 }
 
 // ops is the enabled protocol's state.
 type ops struct {
-	creds    Credentials
-	epoch    uint64
-	place    func(ctx context.Context, db string) (uint64, uint64, error)
 	observer OpsObserver
 	schemas  SchemaSource
 	ids      det.IDGen
 	cache    *docexec.Schemas
-	// verify is the credential path's pre-admission slots (OpsConfig.VerifySlots).
-	verify *slots.Pool
 }
-
-// DefaultVerifySlots is OpsConfig.VerifySlots' default.
-const DefaultVerifySlots = 64
 
 // EnableOps turns on /v1/ops (without it the route is an unknown path).
 //
@@ -103,21 +79,7 @@ func (s *Server) EnableOps(cfg OpsConfig) {
 	if cfg.IDs == nil {
 		cfg.IDs = docexec.NewUUIDv7(s.clock, nil)
 	}
-	assert.That(cfg.Credentials == nil || cfg.CredentialEpoch > 0 || cfg.CredentialPlace != nil, "front: credentials need an epoch")
-	if cfg.VerifySlots <= 0 {
-		cfg.VerifySlots = DefaultVerifySlots
-	}
-	s.ops = &ops{creds: cfg.Credentials, epoch: cfg.CredentialEpoch, place: cfg.CredentialPlace, observer: cfg.Observer, schemas: cfg.Schemas, ids: cfg.IDs,
-		cache: docexec.NewSchemas(cfg.SchemaCache), verify: slots.New(cfg.VerifySlots)}
-}
-
-// OpsVerify is the credential path's pre-admission slots, for metrics and the runtime limit; nil before
-// EnableOps.
-func (s *Server) OpsVerify() *slots.Pool {
-	if s.ops == nil {
-		return nil
-	}
-	return s.ops.verify
+	s.ops = &ops{observer: cfg.Observer, schemas: cfg.Schemas, ids: cfg.IDs, cache: docexec.NewSchemas(cfg.SchemaCache)}
 }
 
 // OpsEnabled reports whether EnableOps was called.
@@ -173,7 +135,7 @@ func (s *Server) handleOps(ctx context.Context, in Input) (out OpsOutput) {
 			out.Stack = p.Stack
 		}
 	}()
-	if in.Ticket == "" && s.ops.creds == nil {
+	if in.Ticket == "" {
 		return opsAnswer(nil, nil, Reply{}, ticket.ErrMalformed)
 	}
 	req, e := ir.DecodeBody(in.Body)
@@ -192,7 +154,7 @@ func (s *Server) handleOps(ctx context.Context, in Input) (out OpsOutput) {
 	ctx, cancel := det.WithDeadline(ctx, s.clock, deadline)
 	defer cancel()
 
-	claims, err := s.verifyOps(ctx, in, req, kind, now)
+	claims, err := s.tickets.Verify(in.Ticket, now, ticket.Want{DB: req.DB.Tenant + ":" + req.DB.App, Perm: kind.Perm()})
 	if err != nil {
 		return opsAnswer(req, nil, Reply{}, err)
 	}
@@ -242,50 +204,6 @@ func (s *Server) handleOps(ctx context.Context, in Input) (out OpsOutput) {
 		}
 	}
 	return opsAnswer(req, &claims, reply, err)
-}
-
-// verifyOps authorizes a /v1/ops request: a ticket for db.tenant ':' db.app, or (with Credentials) a credential,
-// whose tenant replaces db.tenant. A bearer that is not ticket-shaped at all goes to Credentials; a ticket that
-// fails verification stays ticket_invalid.
-func (s *Server) verifyOps(ctx context.Context, in Input, req *ir.Request, kind Kind, now time.Time) (ticket.Claims, error) {
-	token := in.Ticket
-	if token == "" && in.MalformedAuth && s.ops.creds != nil {
-		return ticket.Claims{}, &AuthError{Reason: "malformed"}
-	}
-	if token != "" {
-		claims, err := s.tickets.Verify(token, now, ticket.Want{DB: req.DB.Tenant + ":" + req.DB.App, Perm: kind.Perm()})
-		if err == nil || s.ops.creds == nil || !(errors.Is(err, ticket.ErrMalformed) || errors.Is(err, ticket.ErrVersion)) {
-			return claims, err
-		}
-	}
-	// The steps below may each call a remote store (the tenancy store, the schema registry, the placement
-	// authority) and run before admission: bound how many requests are inside them, and refuse the rest at once.
-	if !s.ops.verify.TryAcquire() {
-		return ticket.Claims{}, fmt.Errorf("%w: too many credential checks in flight; nothing ran", ErrShed)
-	}
-	defer s.ops.verify.Release()
-	tenant, sub, err := s.ops.creds.Authenticate(ctx, token, req.DB.App)
-	if err != nil {
-		return ticket.Claims{}, err
-	}
-	// A credential request may only name a registered schema, checked before anything is admitted or created
-	// (with create_dbs a database's file and actor would otherwise exist before its schema is looked up).
-	if s.ops.schemas != nil {
-		if _, err := s.ops.schemas.Schema(ctx, req.DB.App, req.Schema); err != nil {
-			return ticket.Claims{}, schemaError(ctx, req, err)
-		}
-	}
-	db := tenant + ":" + req.DB.App
-	if e := CheckDBID(db); e != nil {
-		return ticket.Claims{}, fmt.Errorf("front: the credentials port answered tenant %q, which makes no valid database id (%v)", tenant, e) // its bug: internal
-	}
-	epoch, gen := s.ops.epoch, uint64(0)
-	if s.ops.place != nil {
-		if epoch, gen, err = s.ops.place(ctx, db); err != nil {
-			return ticket.Claims{}, err
-		}
-	}
-	return ticket.Claims{TID: tenant, DBID: db, Epoch: epoch, Gen: gen, Sub: sub, Perms: ticket.Read | ticket.Write}, nil
 }
 
 // initDB creates a new database's tables from the registered schema req names (docexec.Init). Another
@@ -397,14 +315,6 @@ func opsError(req *ir.Request, err error) (*ir.Error, Code) {
 	var quota *QuotaError
 	if errors.As(err, &quota) {
 		return ir.NewError(ir.TagQuota, "scope", quota.Scope, "limit", float64(quota.Limit)), BadRequest
-	}
-	var auth *AuthError
-	if errors.As(err, &auth) {
-		app := ""
-		if req != nil {
-			app = req.DB.App
-		}
-		return ir.NewError(ir.TagAuth, "scope", "app", "appId", app, "reason", auth.Reason), TicketInvalid
 	}
 	switch code := Classify(err); {
 	case errors.Is(err, ErrStmtTimeout):

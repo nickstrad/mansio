@@ -1,31 +1,4 @@
-/**
- * The `/v1/ops` transport: sends one IR request and answers its decoded response, with the
- * client behavior of mansio-server's `internal/client`, so the SDK and the Go client fail and retry
- * the same way.
- *
- * Per request:
- *
- * - **Encoding.** The body is `core/ir/json.ts`'s canonical JSON, built once: every attempt sends the same
- *   bytes, so a retried mutation keeps its `requestId` and a commit that already applied answers
- *   `duplicate: true` instead of applying twice (spec §7).
- * - **Headers.** `Authorization: Bearer <ticket | token>`, `X-Trace-Id` (one per call, the same on every
- *   attempt and every request of a handler run), `X-Timeout-Ms` a little below the time left, and
- *   `X-Mansio-Handler` (the handler's name, when the call has one: informational, the server's event log
- *   records it as the request's handler; agentd ignores an invalid one).
- * - **One retry layer.** `shed`, `unavailable`, `aborted` and `expired` retry after
- *   `max(Retry-After, jittered backoff)` while the policy, the shared windowed budget and the deadline
- *   allow. `wrong_owner`/`fenced` (re-resolve with `min_epoch = epoch + 1`), `ticket_invalid` (a fresh
- *   ticket) and no answer reroute through the `Router`; reroutes are bounded (5) and do not spend the
- *   budget (they redirect load rather than repeat it).
- * - **Errors.** A definite answer (any IR tag, or a final mansio code) is a `RemoteError` with the status,
- *   tag, `op` and `fields`; running out of retries, reroutes or time is `Unavailable`, with
- *   `mayHaveApplied` for a mutation that may have committed (no answer, an ambiguous `expired`).
- *
- * Two routers: `staticRouter` (one endpoint, a fixed token or a token function: single-node agentd with
- * a minted ticket, or the Deno shim with an app token / API key) and `locatorRouter` (controld's
- * `POST /v1/resolve` with an API key, a cached route per database refreshed ahead of its ticket's TTL,
- * single-flight).
- */
+/** Send IR to one agentd endpoint, with bounded retries and the same request ID on every attempt. */
 import { Effect } from "effect";
 import { RemoteError, Unavailable } from "../core/errors.ts";
 import { canonical } from "../core/ir/json.ts";
@@ -36,15 +9,11 @@ import {
   DEFAULT_MAX_REROUTES,
   DEFAULT_RETRY,
   mayHaveApplied as codeMayHaveApplied,
-  minEpochAfter,
-  refreshAt,
-  resolveStep,
   retryAfterMs,
   RetryBudget,
   type RetryPolicy,
   timeoutHeader,
   TRANSPORT,
-  usableUntil,
 } from "./retry.ts";
 
 /** Where one attempt goes. */
@@ -52,18 +21,6 @@ export interface Target {
   /** The full `/v1/ops` URL. */
   readonly url: string;
   readonly token: string;
-  /** The placement epoch the route was resolved at (locator routes only). */
-  readonly epoch?: number;
-}
-
-/** A locator (or token source) failure: a resolve answer other than `ok`, or none. */
-export class RouteFailure {
-  constructor(
-    readonly code: string,
-    readonly status: number,
-    readonly message: string,
-    readonly retryAfterMs = 0,
-  ) {}
 }
 
 export interface Router {
@@ -193,51 +150,30 @@ export function makeTransport(options: TransportOptions): Send {
       for (;;) {
         const routed = yield* Effect.either(Effect.tryPromise({
           try: () => options.router.route(request.kind),
-          catch: (cause) =>
-            cause instanceof RouteFailure ? cause : new RouteFailure(TRANSPORT, 0, String(cause)),
+          catch: String,
         }));
-        let step: "retry" | "reroute";
-        let target: Target | undefined;
-        let hint = 0;
-        if (routed._tag === "Left") {
-          const failure = routed.left;
-          const code = `resolve:${failure.code}`;
-          hint = failure.retryAfterMs;
-          const next = resolveStep(failure.code);
-          if (next === "reroute" || next === "retry") step = next;
-          else {
-            return yield* new RemoteError({
-              status: failure.status,
-              remoteTag: code,
-              message: `resolve: ${failure.message}`,
-            });
-          }
-          last = { code, status: failure.status, retryAfterMs: hint, message: failure.message };
-        } else {
-          target = routed.right;
-          // Never send with no time left: nothing has been sent for this attempt, so it cannot have applied.
-          if (now() >= call.deadline) {
-            return yield* unavailable(
-              "deadline",
-              `the call's deadline passed before sending; last ${last?.code ?? "none"}`,
-            );
-          }
-          const answer = yield* attempt(target, body, call);
-          last = answer;
-          hint = answer.retryAfterMs;
-          if (mutation && codeMayHaveApplied(answer.code)) mayHaveApplied = true;
-          const next = decide(answer.code);
-          if (next === "done") return answer.body as unknown as Response;
-          // expired is final like any other failure, but it is the server not answering in time, not an
-          // application error: the caller gets Unavailable (with mayHaveApplied), as when retries run out.
-          if (next === "fail" && answer.code === "expired") {
-            return yield* unavailable(answer.code, answer.message, answer.status);
-          }
-          if (next === "fail") return yield* remoteErrorOf(answer);
-          if (now() >= call.deadline) {
-            return yield* unavailable("deadline", `the call's deadline passed; last answer ${answer.code}`);
-          }
-          step = next;
+        const target = routed._tag === "Right" ? routed.right : undefined;
+        if (now() >= call.deadline) {
+          return yield* unavailable(
+            "deadline",
+            `the call's deadline passed before sending; last ${last?.code ?? "none"}`,
+          );
+        }
+        const answer = routed._tag === "Right"
+          ? yield* attempt(routed.right, body, call)
+          : { code: TRANSPORT, status: 0, retryAfterMs: 0, message: routed.left };
+        last = answer;
+        const hint = answer.retryAfterMs;
+        if (mutation && target && codeMayHaveApplied(answer.code)) mayHaveApplied = true;
+        const step = target ? decide(answer.code) : "retry";
+        if (step === "done") return answer.body as unknown as Response;
+        if (step === "fail") {
+          return answer.code === "expired"
+            ? yield* unavailable(answer.code, answer.message, answer.status)
+            : yield* remoteErrorOf(answer);
+        }
+        if (now() >= call.deadline) {
+          return yield* unavailable("deadline", `the call's deadline passed; last answer ${answer.code}`);
         }
 
         let wait: number;
@@ -248,8 +184,7 @@ export function makeTransport(options: TransportOptions): Send {
               ? yield* remoteErrorOf(last)
               : yield* unavailable(code, last.message, last.status || undefined);
           }
-          // The first reroute of a call is free; each later one takes a token of the retry budget, unless it
-          // is controld's "moving" (no target: the resolve itself said so), which paces a planned move.
+          // The first reconnect or ticket refresh is free; later ones spend a retry token.
           if (reroutes >= maxReroutes || (reroutes >= 1 && target !== undefined && !budget.tryRetry())) {
             return yield* unavailable(code, last.message, last.status || undefined);
           }
@@ -283,7 +218,7 @@ export type TokenSource = string | ((kind: Kind) => string | Promise<string>);
 
 /**
  * One endpoint, one token source. `endpoint` is the base URL the server serves `/v1/ops` under
- * (agentd: `http://host:port`; the Deno shim: `http://host:port/apps/<app>`). A function token is
+ * (for example `http://localhost:7070`). A function token is
  * cached per kind and asked again after `ticket_invalid` (once per request, through `reroute`).
  */
 export function staticRouter(endpoint: string, token: TokenSource): Router {
@@ -304,129 +239,6 @@ export function staticRouter(endpoint: string, token: TokenSource): Router {
     reroute: (_target, code) => {
       if (code !== "ticket_invalid" || typeof token === "string") return code === TRANSPORT;
       cached.clear();
-      return true;
-    },
-  };
-}
-
-export interface LocatorOptions {
-  /** controld's base URL, e.g. `http://10.0.0.2:7080`. */
-  readonly url: string;
-  /** `mansio_<id>_<secret>`. */
-  readonly apiKey: string;
-  readonly tenant: string;
-  readonly app: string;
-  /** Ask controld to create the database on first use. */
-  readonly create?: boolean;
-  /**
-   * The edge's base URL (e.g. `https://edge.example:7443`): when set, every request goes there and the
-   * edge routes it by the ticket's vm; otherwise straight to the endpoint the locator answers.
-   */
-  readonly edge?: string;
-  /** Scheme for endpoints answered as host:port (default http). */
-  readonly scheme?: "http" | "https";
-  /** One resolve's deadline, ms (default 3000). */
-  readonly resolveTimeoutMs?: number;
-  readonly fetch?: typeof fetch;
-  readonly now?: () => number;
-  readonly random?: () => number;
-}
-
-interface Route extends Target {
-  readonly epoch: number;
-  readonly refreshAt: number;
-  readonly until: number;
-}
-
-/**
- * Routes through controld's locator (`POST /v1/resolve {"tenant","app"[,"create"][,"min_epoch"]}`):
- * one cached route for the client's database, refreshed in the background from 80 % ± 10 % of the
- * ticket TTL, single-flight, each resolve under its own deadline; `reroute` drops a stale route and
- * makes the next resolve ask for `min_epoch = epoch + 1` after `wrong_owner`/`fenced` (the locator then
- * reads the primary, whose answer ends the requirement even below it).
- */
-export function locatorRouter(options: LocatorOptions): Router {
-  const fetchFn = options.fetch ?? globalThis.fetch;
-  const now = options.now ?? Date.now;
-  const random = options.random ?? Math.random;
-  const scheme = options.scheme ?? "http";
-  const timeout = options.resolveTimeoutMs ?? 3_000;
-  let route: Route | undefined;
-  let minEpoch = 0;
-  let flight: { promise: Promise<Route>; minEpoch: number } | undefined;
-
-  const resolve = async (wanted: number): Promise<Route> => {
-    const sent = now();
-    let response: globalThis.Response;
-    try {
-      response = await fetchFn(`${options.url.replace(/\/+$/, "")}/v1/resolve`, {
-        method: "POST",
-        headers: { authorization: `Bearer ${options.apiKey}`, "content-type": "application/json" },
-        body: JSON.stringify({
-          tenant: options.tenant,
-          app: options.app,
-          ...(options.create ? { create: true } : {}),
-          ...(wanted > 0 ? { min_epoch: wanted } : {}),
-        }),
-        signal: AbortSignal.timeout(timeout),
-      });
-    } catch (cause) {
-      throw new RouteFailure(TRANSPORT, 0, String(cause));
-    }
-    let out: Record<string, unknown>;
-    try {
-      out = await response.json();
-    } catch {
-      throw new RouteFailure(TRANSPORT, response.status, "unreadable locator answer");
-    }
-    const code = typeof out.code === "string" ? out.code : TRANSPORT;
-    if (code !== "ok") {
-      const ms = typeof out.retry_after_ms === "number" && out.retry_after_ms > 0
-        ? out.retry_after_ms
-        : retryAfterMs(response.headers.get("retry-after"));
-      throw new RouteFailure(code, response.status, String(out.message ?? code), ms);
-    }
-    const ttl = Number(out.ttl_ms);
-    if (typeof out.endpoint !== "string" || typeof out.ticket !== "string" || !(ttl > 0)) {
-      throw new RouteFailure(TRANSPORT, response.status, "locator answer ok without endpoint, ticket or ttl");
-    }
-    const base = options.edge ??
-      (out.endpoint.includes("://") ? out.endpoint : `${scheme}://${out.endpoint}`);
-    return {
-      url: `${base.replace(/\/+$/, "")}/v1/ops`,
-      token: out.ticket,
-      epoch: Number(out.epoch ?? 0),
-      refreshAt: refreshAt(sent, ttl, random()),
-      until: usableUntil(sent, ttl),
-    };
-  };
-
-  const start = (wanted: number) => {
-    const promise = resolve(wanted).then((fresh) => {
-      // The primary's answer is the truth, even below what was asked for.
-      if (wanted > 0 && wanted >= minEpoch) minEpoch = 0;
-      if (!route || fresh.epoch >= route.epoch) route = fresh;
-      return fresh;
-    }).finally(() => {
-      if (flight?.promise === promise) flight = undefined;
-    });
-    flight = { promise, minEpoch: wanted };
-    return promise;
-  };
-
-  return {
-    route: async () => {
-      const t = now();
-      if (route && route.epoch >= minEpoch && t < route.until) {
-        if (t >= route.refreshAt && !flight) start(0).catch(() => {}); // background refresh
-        return route;
-      }
-      const current = flight && flight.minEpoch >= minEpoch ? flight.promise : start(minEpoch);
-      return await current;
-    },
-    reroute: (target, code) => {
-      if (route && route.token === target.token) route = undefined;
-      minEpoch = Math.max(minEpoch, minEpochAfter(code, target.epoch ?? 0));
       return true;
     },
   };

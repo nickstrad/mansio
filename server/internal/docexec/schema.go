@@ -97,7 +97,7 @@ func Decode(text string) (*Schema, *ir.Error) {
 // CanonicalText reports why text cannot be registered: it is not a valid schema, or it is not its own
 // fingerprint text (whitespace, or members the decoder reorders), so a stored text always opens as
 // platform/sqlite.ts writes it. nil means text is a valid schema in fingerprint form. It is the schema
-// registry's Validate hook (controld on register, agentd on fetch).
+// local schema loader.
 func CanonicalText(text string) error {
 	s, e := Decode(text)
 	if e != nil {
@@ -109,12 +109,9 @@ func CanonicalText(text string) error {
 	return nil
 }
 
-// State is what Check learned about a database: its schema, and whether it has the commit-sequence table yet
-// (seq.go). Floor is the caller's to set before Run: the lowest _version, and the lowest commit sequence, this
-// incarnation of the database issues (VersionFloor; 0: none).
+// State holds the database schema and whether its commit sequence table exists.
 type State struct {
 	*Schema
-	Floor   float64
 	changes bool
 }
 

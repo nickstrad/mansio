@@ -2,6 +2,7 @@ package docexec
 
 import (
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/nickstrad/mansio/server/internal/det"
@@ -222,9 +223,6 @@ func (r *run) insert(t *docschema.Table, op *ir.Insert) (any, error) {
 	if err := r.exec(op.Table, sql); err != nil {
 		return nil, err
 	}
-	if _, err := r.version(op.Table, id, 1); err != nil {
-		return nil, err
-	}
 	return id, nil
 }
 
@@ -265,6 +263,10 @@ func (r *run) change(t *docschema.Table, table string, ref ir.IDRef, value *ir.O
 	if doc == nil {
 		return nil, protocol(ir.NewError(ir.TagNotFound, "table", table, "id", id))
 	}
+	version := doc.Value("_version").(float64) + 1
+	if version > ir.MaxSafeInteger {
+		return nil, storage(fmt.Errorf("docexec: %s %s is at the last _version (2^53 - 1); it cannot be written again", table, id))
+	}
 	merged := ir.NewObject() // {...current body, ...patch}
 	for _, f := range t.Fields {
 		merged.Set(f.Name, doc.Value(f.Name))
@@ -277,10 +279,6 @@ func (r *run) change(t *docschema.Table, table string, ref ir.IDRef, value *ir.O
 		return nil, protocol(e)
 	}
 	if err := r.exec(table, sql); err != nil {
-		return nil, err
-	}
-	version, err := r.version(table, id, doc.Value("_version").(float64)+1)
-	if err != nil {
 		return nil, err
 	}
 	return ir.NewObject("_version", version), nil

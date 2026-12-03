@@ -8,7 +8,7 @@ import (
 
 // Request ids. Each database holds the ids of the writes it applied
 // in _mansio_requests, so the record travels with the file: through a crash (it commits with the write), a
-// snapshot, a write-back and a move. A write with Request.RequestID claims its id inside its own savepoint
+// snapshot and a restart. A write with Request.RequestID claims its id inside its own savepoint
 // before its statement runs: the claim inserting a row means "new, apply"; inserting nothing
 // means "applied before", and the statement never runs. A write that fails is rolled back to its savepoint
 // together with its claim, so only applied writes leave an id row.

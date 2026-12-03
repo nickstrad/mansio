@@ -48,7 +48,7 @@
  *
  * Local documents: an insert's `_version` is 1 and a patch adds one; an insert's `_creationTime` is the
  * caller's clock. All three are provisional: the server stamps its own time at commit and may set a
- * higher version (spec §6.3: the version floor), so what outlives the run (the cache) takes the version
+ * version from the commit receipt, so what outlives the run (the cache) takes the version
  * the commit answered. A patch of a document the run knows is missing fails `NotFoundError` locally,
  * exactly where the serial execution would have.
  *
@@ -491,7 +491,7 @@ export class Recording<S extends Schema> implements WriteDB<S> {
    */
   committed(results: readonly unknown[]) {
     if (!this.cache) return;
-    // The server sets the version (spec §6.3): the run's own count is only right without a floor.
+    // Use the version returned by the server for later preconditions.
     const versions = new Map<string, unknown>();
     this.ops.forEach((op, i) => {
       if (op.op === "patch") {

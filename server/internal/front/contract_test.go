@@ -19,8 +19,7 @@ const (
 	retryDocFile     = "../../../docs/retry-contract.md"
 )
 
-// retryVectors is ir/vectors/retry.json: the caller contract as shared test vectors. The Go client
-// (internal/client) and the TypeScript SDK (tests/unit/sdk_retry_contract_test.ts) both run them.
+// retryVectors is ir/vectors/retry.json: the caller contract as shared test vectors. The TypeScript SDK runs them.
 func retryVectors() []byte {
 	type vector struct {
 		Name string `json:"name"`
@@ -34,7 +33,7 @@ func retryVectors() []byte {
 		Policy      ContractPolicy `json:"policy"`
 		Vectors     []vector       `json:"vectors"`
 	}{Category: "retry", Version: 1, Policy: DefaultContractPolicy,
-		Description: "The caller contract: for each answer from an agent or from controld's resolve, what a client library does by itself. " +
+		Description: "The caller contract: for each answer from agentd, what a client library does by itself. " +
 			"Generated from mansio-server's front.Contract (go test ./internal/front -run TestContractFiles -update); do not edit."}
 	for _, r := range Contract() {
 		file.Vectors = append(file.Vectors, vector{Name: r.From + ": " + r.Code, Why: r.Meaning, ContractRow: r})
@@ -86,15 +85,13 @@ func retryDoc() []byte {
 <!-- Generated from mansio-server's front.Contract. Do not edit: change server/internal/front and run -->
 <!-- (cd server && go test ./internal/front -run TestContractFiles -update). -->
 
-What a mansio client library does by itself after each answer. The TypeScript SDK and the Go client follow
-this one table; both run it as test vectors ([`+"`ir/vectors/retry.json`"+`](../ir/vectors/retry.json)).
+What a mansio client library does by itself after each answer. The TypeScript SDK follows this table and runs
+it as test vectors ([`+"`ir/vectors/retry.json`"+`](../ir/vectors/retry.json)).
 
 - **done**: the answer is returned.
-- **retry**: the same request again on the same route, after the larger of `+"`Retry-After`"+` and a jittered
-  backoff.
-- **reroute**: the route is dropped, the database is resolved again (or a new ticket fetched), then the same
-  request is sent again. The first reroute of a call waits a short jittered delay; later ones back off.
-  `+"`moving`"+` is controld pacing clients through a planned move, so it is never charged to the retry budget.
+- **retry**: the same request again to the agent, after the larger of `+"`Retry-After`"+` and a jittered backoff.
+- **reroute**: the connection or ticket is retried when the endpoint or token source supports it. The first
+  reroute of a call waits a short jittered delay. Later reroutes spend a retry token.
 - **fail**: final. The caller gets the error and decides.
 
 A mutation is always sent again with the same request id, so it applies at most once.
@@ -110,7 +107,7 @@ A mutation is always sent again with the same request id, so it applies at most 
 		line(r, " ")
 	}
 	fmt.Fprintf(&b, `
-Limits, the same in both clients by default:
+Default limits:
 
 | Limit                                         | Default |
 | --------------------------------------------- | ------- |
@@ -158,17 +155,11 @@ func TestContractRows(t *testing.T) {
 		}
 		seen[key] = true
 		wantBudget := map[ClientAction]string{ActDone: BudgetNone, ActFail: BudgetNone, ActRetry: BudgetEvery, ActReroute: BudgetAfterFirst}
-		if key == "resolve:moving" { // controld paces a planned move with Retry-After: not charged
-			wantBudget[ActReroute] = BudgetNone
-		}
 		if b, ok := wantBudget[r.Action]; !ok || b != r.Budget {
 			t.Errorf("%s: action %q with budget %q", key, r.Action, r.Budget)
 		}
 		if r.RetryAfter && r.Status != 503 && r.Code != string(Fenced) {
 			t.Errorf("%s: Retry-After on a %d", key, r.Status)
-		}
-		if r.MayHaveApplied && r.From != "agent" {
-			t.Errorf("%s: a resolve never applies a write", key)
 		}
 	}
 	for _, c := range Codes {

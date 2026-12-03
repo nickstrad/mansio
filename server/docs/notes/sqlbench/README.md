@@ -5,7 +5,6 @@ thread or one lock, how much does that buy, and what is the next limit? Code: `c
 `internal/{actor,schema,workload,retry,load,stats}`, `queries/report.sql`, `queries/compare.sql`,
 `configs/*.json` (not `configs/coldload/`).
 
-- [How Cloudflare Durable Objects get their per-object speed](cloudflare-durable-objects.md): one actor's
   measured ceiling against Cloudflare's per-object limit, and which of their techniques map onto ours.
 - [Commit cost with a real fsync](linux-fsync.md): a durable commit in Docker Desktop's Linux VM against
   macOS, and how group commit hides it.

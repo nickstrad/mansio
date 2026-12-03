@@ -57,7 +57,7 @@ type Event struct {
 	Payload      Payload
 }
 
-// Payload is one kind's fields: HTTP, Handler, SQL, Tx, Queue, Backup or Lifecycle.
+// Payload is one kind's fields: HTTP, Handler, SQL, Tx, Queue or Lifecycle.
 type Payload interface {
 	// Kind is the record's kind (the union discriminant).
 	Kind() string
@@ -121,22 +121,6 @@ type Queue struct {
 	Dropped int64
 }
 
-// Backup is one backup phase or object transfer (backup_events).
-type Backup struct {
-	Phase       string
-	Emitter     string // "backups" or "object-store"
-	RunID       string
-	Key         string
-	Bytes       int64 // negative = absent
-	SHA256      string
-	Attempts    int // negative = absent
-	Duration    time.Duration
-	Outcome     string
-	ErrorTag    string
-	ErrorDetail any
-}
-
-// Lifecycle is a process or subsystem state change (lifecycle_events).
 type Lifecycle struct {
 	Phase  string
 	Detail any
@@ -147,7 +131,6 @@ func (Handler) Kind() string   { return "handler" }
 func (SQL) Kind() string       { return "sql" }
 func (Tx) Kind() string        { return "tx" }
 func (Queue) Kind() string     { return "queue" }
-func (Backup) Kind() string    { return "backup" }
 func (Lifecycle) Kind() string { return "lifecycle" }
 
 // The kind keys are written in this fixed order; absent optionals are written as null.
@@ -208,20 +191,6 @@ func (p Queue) encode(e *encoder) {
 	e.int("dropped", p.Dropped)
 }
 
-func (p Backup) encode(e *encoder) {
-	e.str("phase", p.Phase)
-	e.str("emitter", p.Emitter)
-	e.opt("runId", p.RunID)
-	e.opt("key", p.Key)
-	e.optInt("bytes", p.Bytes)
-	e.opt("sha256", p.SHA256)
-	e.optInt("attempts", int64(p.Attempts))
-	e.ms("durationMs", p.Duration)
-	e.str("outcome", p.Outcome)
-	e.opt("errorTag", p.ErrorTag)
-	e.any("errorDetail", p.ErrorDetail)
-}
-
 func (p Lifecycle) encode(e *encoder) {
 	e.str("phase", p.Phase)
 	e.any("detail", p.Detail)
@@ -237,7 +206,7 @@ type stamp struct {
 
 // Line is ev as one canonical JSON line, without the newline: envelope keys, kind,
 // then the kind's keys, in fixed order; every string redacted (Bearer tokens, X-Amz-* URL parameters) and
-// newline-free; nested object keys sorted, secret-named keys (authorization, cookie, *token, S3 keys) replaced
+// newline-free; nested object keys sorted, secret-named keys (authorization, cookie, keys and tokens) replaced
 // by "<redacted>", nesting past 32 levels by "<max-depth>".
 func (s stamp) line(ev Event) []byte {
 	e := &encoder{}

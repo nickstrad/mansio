@@ -14,30 +14,19 @@ import (
 
 // simulated lists the packages a deterministic simulation drives. Each decides state
 // from time, randomness or generated ids, so it must take them from det's Clock, Rand and IDGen. Paths are
-// relative to internal/; subpackages are listed on their own. Adapters (objstore, placement/pg,
-// placement/file, control/agenthttp, logx, metrics, stats, fsx, faultnet), the benchmark harnesses (bench,
-// coldload, load, workload, schema: already seeded), errs (its timestamp is for logs only), cmd/ and every
-// *test package are exempt.
+// relative to internal/. The benchmark harnesses and I/O adapters are exempt.
 var simulated = map[string]string{
-	"actor":           "request expiry, group-commit batches, idle passivation, request-id retention",
-	"agentglue":       "the activation check's deadline (agentd's glue, shared with the simulation)",
-	"breaker":         "closed/open/half-open transitions over a time window",
-	"client":          "retry and reroute backoff with jitter, route refresh, call deadlines, request ids",
-	"control":         "create/move/restore/resume decisions and their per-key deadlines",
-	"control/locator": "route and API-key caches by TTL, ticket expiry, resolve deadlines",
-	"doccompile":      "pure: SQL and decoded rows are a function of schema, plan and rows only",
-	"docexec":         "IR execution: _creationTime from Tx.Now, server ids from an injected IDGen (UUIDv7 from a det.Clock and det.Rand)",
-	"docschema":       "pure: validation and fingerprints are a function of their inputs only",
-	"durable":         "manifest stamps, generation numbering, GC grace, the storage breaker",
-	"edge":            "ticket gate, proxy deadlines, per-agent breakers, registry refresh cadence",
-	"front":           "admission, per-request deadlines, readiness age",
-	"ir":              "pure: request decode and canonical JSON are a function of the bytes only",
-	"keyfetch":        "when a rotated ticket key is fetched and installed (the verifier side of rotation)",
-	"owner":           "fencing, reconcile rounds and their backoff",
-	"ratelimit":       "token buckets refilled by elapsed time",
-	"retry":           "backoff, jitter and the windowed retry budget",
-	"ticket":          "expiry, clock skew, signing-key age",
-	"vactor":          "activation deadlines and failure backoff, passivation, write-back cadence, GC",
+	"actor": "request expiry, group-commit batches, idle passivation, request-id retention",
+
+	"doccompile": "pure: SQL and decoded rows are a function of schema, plan and rows only",
+	"docexec":    "IR execution: _creationTime from Tx.Now, server ids from an injected IDGen (UUIDv7 from a det.Clock and det.Rand)",
+	"docschema":  "pure: validation and fingerprints are a function of their inputs only",
+
+	"front": "admission, per-request deadlines, readiness age",
+	"ir":    "pure: request decode and canonical JSON are a function of the bytes only",
+
+	"retry":  "backoff, jitter and the windowed retry budget",
+	"ticket": "expiry, clock skew, signing-key age",
 }
 
 // allowed are the justified direct uses, as "pkg/file.go: pkg.Name" → why.

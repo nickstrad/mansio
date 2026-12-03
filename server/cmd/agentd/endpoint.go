@@ -14,14 +14,14 @@ import (
 	"github.com/nickstrad/mansio/server/internal/slots"
 )
 
-// jsonEndpoints is the shape the lifecycle (control.go) and admin (admin.go) endpoints share: an optional
+// jsonEndpoints is the shape the admin endpoints use: an optional
 // identity check, a bounded number of calls in flight (more are refused 503 at once, never queued), a deadline
 // per call (timeout, shortened by X-Timeout-Ms), and one JSON answer: the handler's value, or
 // {"code","message"[,"log_id"]} classified by classifyControl, with Retry-After on 503. Failures are logged
 // once: bugs at ERROR with a log ID (<event>.FAILED), refusals that logRefusal selects at WARN (<event>.REFUSED).
 type jsonEndpoints struct {
 	log        *slog.Logger
-	event      string // the log event prefix: LIFECYCLE, ADMIN
+	event      string
 	timeout    time.Duration
 	slots      *slots.Pool                 // calls in flight; a full pool refuses
 	authorize  func(r *http.Request) error // nil: no identity check
@@ -46,7 +46,7 @@ func (e *jsonEndpoints) handle(fn func(ctx context.Context, r *http.Request) (an
 		if ms, err := strconv.Atoi(r.Header.Get(front.TimeoutHeader)); err == nil && ms > 0 {
 			timeout = min(timeout, time.Duration(ms)*time.Millisecond)
 		}
-		// The listener's write timeout is short (health answers); a fence or passivate may write back for longer.
+		// Bound the response write by the admin call's deadline.
 		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(timeout + healthWriteTimeout))
 		ctx, cancel := context.WithTimeout(r.Context(), timeout)
 		defer cancel()
@@ -75,7 +75,7 @@ func (e *jsonEndpoints) write(w http.ResponseWriter, r *http.Request, out any, e
 		e.log.Warn("call refused", "event", e.event+".REFUSED", "path", r.URL.Path, "code", ce.code, "error", err.Error())
 	}
 	if ce.status == http.StatusServiceUnavailable {
-		w.Header().Set("Retry-After", strconv.Itoa(retrySeconds(err)))
+		w.Header().Set("Retry-After", "1")
 	}
 	body["code"], body["message"] = ce.code, ce.msg
 	w.WriteHeader(ce.status)

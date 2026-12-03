@@ -35,6 +35,5 @@ per write, "64" = group commit.
 - Unknown: whether Docker Desktop's virtual disk honors flushes all the way to the SSD (the hypervisor may
   cache). Treat 93 µs as a lower bound for a real durable commit.
 
-The [fencing safety argument](../fencing/safety-argument.md)'s fsync assumption (owner state files: temp,
 fsync, rename, dir fsync) holds on Linux by construction; on macOS dev machines it does not, which is
 acceptable for development only.

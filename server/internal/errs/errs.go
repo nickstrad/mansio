@@ -16,7 +16,7 @@ import (
 
 // Error is a well-formed error.
 type Error struct {
-	Module  string         // module boundary that wrapped it, e.g. "vactor"
+	Module  string         // module boundary that wrapped it, e.g. "actor"
 	Message string         // this layer's message, without the cause
 	Inner   error          // the cause; nil if this module found the problem itself
 	Time    time.Time      // UTC

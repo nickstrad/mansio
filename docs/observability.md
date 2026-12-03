@@ -75,18 +75,18 @@ this order; an absent value is `null`. Strings never contain a line break (repla
 
 ### The envelope
 
-| Key            | Type          | Meaning                                                                                                                                                                                                                          |
-| -------------- | ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `eventId`      | string        | A random UUID (version 4) for this record.                                                                                                                                                                                       |
-| `ts`           | string        | When the operation ended, UTC, to the millisecond: `2026-11-12T04:26:51.198Z`.                                                                                                                                                   |
-| `level`        | string        | `debug`, `info`, `warn` or `error`. A request record is `warn` for a 4xx answer and `error` for a 5xx.                                                                                                                           |
-| `role`         | string        | `server` (agentd).                                                                                                                                                                                                               |
-| `pid`          | number        | agentd's process id.                                                                                                                                                                                                             |
-| `traceId`      | string        | The request's `X-Trace-Id` if it is 1 to 128 characters of `A-Za-z0-9._:-`, else one agentd generated (and sent back in `X-Trace-Id`). `lifecycle` for lifecycle and backup records, `event-sink` for the writer's drop reports. |
-| `spanId`       | string / null | Shared by the `handler`, `tx` and `sql` records of one request; `null` on `http` and the other kinds.                                                                                                                            |
-| `parentSpanId` | null          | Always `null` in agentd.                                                                                                                                                                                                         |
-| `appId`        | string / null | The app the request named; `null` when its body did not decode, and on lifecycle and drop records.                                                                                                                               |
-| `kind`         | string        | `http`, `handler`, `tx`, `sql`, `queue`, `backup` or `lifecycle`.                                                                                                                                                                |
+| Key            | Type          | Meaning                                                                                                                                                                                                               |
+| -------------- | ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `eventId`      | string        | A random UUID (version 4) for this record.                                                                                                                                                                            |
+| `ts`           | string        | When the operation ended, UTC, to the millisecond: `2026-11-12T04:26:51.198Z`.                                                                                                                                        |
+| `level`        | string        | `debug`, `info`, `warn` or `error`. A request record is `warn` for a 4xx answer and `error` for a 5xx.                                                                                                                |
+| `role`         | string        | `server` (agentd).                                                                                                                                                                                                    |
+| `pid`          | number        | agentd's process id.                                                                                                                                                                                                  |
+| `traceId`      | string        | The request's `X-Trace-Id` if it is 1 to 128 characters of `A-Za-z0-9._:-`, else one agentd generated (and sent back in `X-Trace-Id`). `lifecycle` for lifecycle records, `event-sink` for the writer's drop reports. |
+| `spanId`       | string / null | Shared by the `handler`, `tx` and `sql` records of one request; `null` on `http` and the other kinds.                                                                                                                 |
+| `parentSpanId` | null          | Always `null` in agentd.                                                                                                                                                                                              |
+| `appId`        | string / null | The app the request named; `null` when its body did not decode, and on lifecycle and drop records.                                                                                                                    |
+| `kind`         | string        | `http`, `handler`, `tx`, `sql`, `queue` or `lifecycle`.                                                                                                                                                               |
 
 `durationMs` (and `queueWaitMs`) are numbers of milliseconds with microsecond precision (`0.115`).
 
@@ -176,24 +176,6 @@ The writer's report of records it dropped because its queue was full ([Limits](#
 | `cap`     | The queue's capacity (`buffer`).            |
 | `event`   | `dropped`.                                  |
 | `dropped` | Records dropped since the previous report.  |
-
-### `backup`
-
-One record per `POST /admin/backup` in durable mode (`traceId` `lifecycle`; `appId` is the app of the key).
-
-| Key           | Meaning                                                              |
-| ------------- | -------------------------------------------------------------------- |
-| `phase`       | `publish-latest`.                                                    |
-| `emitter`     | `backups`.                                                           |
-| `runId`       | A random UUID for this backup.                                       |
-| `key`         | The object key of the generation that holds the database.            |
-| `bytes`       | Its size; `null` on failure.                                         |
-| `sha256`      | Its digest.                                                          |
-| `attempts`    | Always `null`.                                                       |
-| `durationMs`  | How long the write-back took.                                        |
-| `outcome`     | `ok` or `error`.                                                     |
-| `errorTag`    | `BackupError`, or the admin answer's code (`fenced`, …), on failure. |
-| `errorDetail` | `{"message": …}` on failure.                                         |
 
 ### `lifecycle`
 
@@ -371,12 +353,12 @@ statements.
 
 agentd serves these on `health_listen` when it is set, else on the query listener (`listen`):
 
-| Endpoint   | Answers                                                                                                                                                                       |
-| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `/metrics` | Prometheus text: requests and their latency, queues, admission and shedding, startup, the request log's counters, and in durable mode write-back age, ownership and breakers. |
-| `/healthz` | 200 while serving, 503 once draining (for load balancers).                                                                                                                    |
-| `/livez`   | 200 whenever the process can answer, also while draining (restarting a draining agent cuts the drain short).                                                                  |
-| `/readyz`  | 200 when not draining and the last readiness probe passed (one every `ready_interval`, bounded by `ready_timeout`); else 503 with the reason.                                 |
+| Endpoint   | Answers                                                                                                                                       |
+| ---------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/metrics` | Prometheus text: requests and their latency, queues, admission and shedding, startup, the request log's counters.                             |
+| `/healthz` | 200 while serving, 503 once draining (for load balancers).                                                                                    |
+| `/livez`   | 200 whenever the process can answer, also while draining (restarting a draining agent cuts the drain short).                                  |
+| `/readyz`  | 200 when not draining and the last readiness probe passed (one every `ready_interval`, bounded by `ready_timeout`); else 503 with the reason. |
 
 What each metric means, the bound behind it and its runbook entry are in
 [server/docs/capacity.md](../server/docs/capacity.md); the shipped Prometheus alert rules are

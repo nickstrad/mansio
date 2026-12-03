@@ -8,11 +8,5 @@ results-*.log
 
 # binaries from `go build ./cmd/<name>` at the repo root
 /agentd
-/mansioctl
-/controld
-/edge
-/coldload
-/dbtool
 /frontbench
 /sqlbench
-/wbbench

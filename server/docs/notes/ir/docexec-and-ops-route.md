@@ -13,7 +13,6 @@ Spec: [`ir/spec/v1.md`](../../../../ir/spec/v1.md) §6–§8. The actor closures
 | Executor   | `internal/docexec`                 | `Run(tx, schema, req, ids)` (the ops), `CheckExpect`, `Check` (fingerprint vs `_platform_schema`), `Init` (DDL + `_platform_schema`, byte for byte as the TS reference executor did), `Schemas` (decoded-schema cache keyed by text), `Decode`, `CanonicalText` (registry hook), `NewUUIDv7`; port `Tx`/`Rows`. Errors: `*Failure{Err *ir.Error, Cause error}`, `ErrUninitialized`. Domain, imports no adapter; in the det lint list. |
 | Actor glue | `internal/docexec/docactor`        | `Call` (an `ir.Request` as `actor.Request{Check, Fn}`, `Wrap` for tests), `InitFn`, `InitRequest`, `Tx` (adapts `*actor.Tx`). Adapter.                                                                                                                                                                                                                                                                                                |
 | Route      | `internal/front/ops.go`, `http.go` | `Server.EnableOps(OpsConfig)`, `HandleOps`, `OpsPath = "/v1/ops"`; `Call.Fn/Check`, `Reply.Body/Value`; port `SchemaSource` (+ `ErrSchemaUnknown`). Headers `X-Timeout-Ms`, `X-Trace-Id` (logged), `X-Log-Id` (answer of an internal failure).                                                                                                                                                                                        |
-| Wiring     | `cmd/agentd/schemas.go`            | durable: `registrySchemas` over `schemareg.Client` (Validate = `CanonicalText`); static: `schemas_dir` (`<app>/<name>.json`). controld `checkSchema = canonicalSchema`.                                                                                                                                                                                                                                                               |
 | Decode     | `core/ir/decode.ts`, `internal/ir` | `db.tenant` / `db.app` use the registry domains; 9 new decode vectors (104).                                                                                                                                                                                                                                                                                                                                                          |
 
 ## Request flow
@@ -56,11 +55,7 @@ id; it only compares if another request initialized first) and runs the request 
   request): 2 × 2 min (8.8 M and 8.0 M execs), no 5xx. Its first run "found" a 504: the test rig mixed a
   frozen fake clock (server) with the actors' system clock; the rig now uses the system clock. Not a product
   bug; no crasher kept.
-- `FuzzDocExecModel` (pure Go model vs real actor; modes: layout × plain actor / durable host × read pool): 90
-  s plain-actor only (56 k execs), then 2.5 min (112 k) and 5 min (59 k execs, corpus 633) over every mode,
-  clean; no crasher to keep. `TestDocExecModelRandom` runs 64 seeded scripts over every mode in `go test` (2
-  s; ~40 crashes and ~50 passivations among them). Mutation-checked: weakening `expect.fields` equality is
-  found in ~25 s.
+- `FuzzDocExecModel` compares a pure specification with the SQLite actor across both layouts and read-pool settings.
 - `FuzzDecodeRequest` (`internal/ir`) after the tenant/app narrowing: 1 min, 23.6 M execs, clean.
 
 ## Known limits
@@ -78,7 +73,7 @@ id; it only compares if another request initialized first) and runs the request 
 ## Lessons
 
 - **A write closure must never run a statement that can fail on purpose.** The first statement error poisons
-  the closure's `Tx` (see [actor closures](../front/actor-closures-and-schema-registry.md)), so "try
+  the closure's `Tx`, so "try
   `SELECT … FROM _platform_schema`, fall back if the table is missing" is fine in `Check` (read-only Tx) but
   would fail `Init`; `Init` probes `sqlite_master` first.
 - **Injected statement failures need the model to count statements.** The model counts docexec's plan (one per
@@ -95,12 +90,3 @@ id; it only compares if another request initialized first) and runs the request 
   test cannot import it (cycle), and closures already have `FuzzActorClosureModel`. IR on a real actor,
   including group-commit batches (2–3 mutations submitted together, each in its savepoint) and the read pool,
   is in `FuzzDocExecModel`.
-- `FuzzDurableHostModel` (`vactor`): not extended — it runs on fake databases (`vactortest.Opener`, string
-  contents) and models generations under store faults; IR needs real SQLite. Instead `FuzzDocExecModel`'s
-  durable mode runs IR on `vactor.Host` + `actordb` + `durabletest.Store` with write-back, passivation and
-  crash (the model reverts to the last published snapshot, request ids included, and a retried id applies
-  again).
-- `FuzzOwnershipModel` (`owner`): not extended — its processes are owner tables with abstract writes, no hosts
-  or actors; adding real hosts per simulated process is the job of the
-  [simulation harnesses](../determinism/README.md). Route-level fencing (`wrong_owner`, `fenced`) is tested
-  through the admitter.

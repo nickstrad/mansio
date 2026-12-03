@@ -43,7 +43,7 @@ func FuzzDocExecModel(f *testing.F) {
 	f.Fuzz(runModel)
 }
 
-// TestDocExecModelRandom runs seeded random scripts in every mode (layout, plain actor or durable host, read
+// TestDocExecModelRandom runs seeded random scripts in every mode (layout and read
 // pool), so plain go test covers what the fuzzer explores.
 func TestDocExecModelRandom(t *testing.T) {
 	n := 64
@@ -61,7 +61,7 @@ func TestDocExecModelRandom(t *testing.T) {
 	}
 }
 
-// runModel is one script: data[0] is the mode (bit 0 json layout, bit 1 durable host, bit 2 read pool).
+// runModel is one script: data[0] is the mode (bit 0 json layout, bit 2 read pool).
 func runModel(t *testing.T, data []byte) {
 	{
 		var mode byte
@@ -77,35 +77,11 @@ func runModel(t *testing.T, data []byte) {
 			cfg.ReadConns = 2 // reads on the read pool, writes on the writer
 		}
 		s := mustDecode(t, strings.ReplaceAll(modelSchema, `"columns"`, `"`+layout+`"`))
-		durable := mode&2 != 0
-		var d *db
-		if durable {
-			d = openDurable(t, s, cfg)
-		} else {
-			d = openDB(t, s, cfg)
-		}
+		d := openDB(t, s, cfg)
 		m := newModel(s.Fingerprint)
-		published := m.clone() // durable mode: the state of the last published generation
 		g := &gen{src: data, m: m}
 		for reqNo := 1; !g.done() && reqNo <= 40; reqNo++ {
 			d.at(int64(reqNo) * 1000)
-			if durable { // passivation, write-back and crashes between requests
-				switch g.byte() % 8 {
-				case 0: // write back: publish what is there
-					if _, err := d.h.WriteBack(context.Background(), durableKey); err != nil {
-						t.Fatalf("write-back: %v", err)
-					}
-					published = m.clone()
-				case 1: // passivate: publish and close; the next request reactivates from the store
-					if err := d.h.Passivate(context.Background(), durableKey); err != nil {
-						t.Fatalf("passivate: %v", err)
-					}
-					published = m.clone()
-				case 2: // crash: everything since the last publish is lost, request ids included
-					d.crash()
-					*m = *published.clone()
-				}
-			}
 			group := 1
 			if g.byte()%7 == 0 {
 				group = 2 + int(g.byte()%2)
@@ -140,7 +116,7 @@ type step struct {
 // runGroup runs a group of requests: one alone, or several mutations submitted before any is awaited, so the
 // actor runs them in one batch, in order, each in its own savepoint.
 func (d *db) runGroup(script []step) []outcome {
-	a := d.actor()
+	a := d.a
 	reqs := make([]*actor.Request, len(script))
 	for i, st := range script {
 		at := st.failAt

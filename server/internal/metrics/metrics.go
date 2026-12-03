@@ -187,7 +187,7 @@ func mustf(cond bool, format string, args ...any) {
 	}
 }
 
-// LatencyBuckets are the default latency upper bounds (the same as objstore's, so families compare).
+// LatencyBuckets are the default latency upper bounds.
 var LatencyBuckets = []time.Duration{
 	time.Millisecond, 2500 * time.Microsecond, 5 * time.Millisecond, 10 * time.Millisecond, 25 * time.Millisecond,
 	50 * time.Millisecond, 100 * time.Millisecond, 250 * time.Millisecond, 500 * time.Millisecond, time.Second,

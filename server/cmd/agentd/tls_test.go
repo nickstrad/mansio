@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nickstrad/mansio/server/internal/edge/edgetest"
 	"github.com/nickstrad/mansio/server/internal/front"
 	"github.com/nickstrad/mansio/server/internal/front/fronttest"
 )
@@ -21,7 +20,7 @@ import (
 // gets nothing useful.
 func TestQueryListenerTLS(t *testing.T) {
 	dir := t.TempDir()
-	ca := edgetest.NewCA(t)
+	ca := newTestCA(t)
 	_, certFile, keyFile := ca.WriteFiles(t, dir, "agent", "127.0.0.1")
 	cfg := fixture(t, []string{"db-1"}, fmt.Sprintf(`,"tls":{"cert_file":%q,"key_file":%q}`, certFile, keyFile))
 	addrFile := filepath.Join(t.TempDir(), "addr")

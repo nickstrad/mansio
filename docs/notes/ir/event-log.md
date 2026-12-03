@@ -18,9 +18,9 @@ writer behaves under load. Code: `server/internal/eventlog`, `server/internal/fr
 ## Decisions
 
 - **agentd only writes JSONL.** The envelope, key order, file layout and rolls match the TypeScript event log
-  the Deno platform wrote. agentd has no ingest or query endpoint (no `/admin/logs/*` on agentd or controld):
-  that would put DuckDB, or a child process, behind a Go endpoint for no gain. Ingesting and querying the
-  files is an offline job outside the server; when this was built it was a TypeScript CLI over DuckDB.
+  the Deno platform wrote. agentd has no ingest or query endpoint (no `/admin/logs/*` on agentd): that would
+  put DuckDB, or a child process, behind a Go endpoint for no gain. Ingesting and querying the files is an
+  offline job outside the server; when this was built it was a TypeScript CLI over DuckDB.
 - **Records carry role `server`**, the role the Deno platform's records had, so analysis keyed on the role
   works unchanged.
 - **Never block the request path.** Telemetry must not slow or stall the work it observes. `Emit` is a
@@ -35,8 +35,6 @@ writer behaves under load. Code: `server/internal/eventlog`, `server/internal/fr
 - **Redaction** matches the TypeScript encoder's: Bearer tokens, `X-Amz-*` parameters, secret-named keys, line
   breaks, depth 32. Bind values are never logged (no opt-in in Go). `errorDetail` is the error body the client
   got, not the Go cause (that stays in the slog log with its log id).
-- **Backups**: a durable-mode `POST /admin/backup` is one `backup` record (`publish-latest`, emitter
-  `backups`, the manifest's object, size, sha256); the write-back has no phases to report. Not e2e-covered.
 - **Trace ids**: `X-Trace-Id` is accepted when it is a trace token (1–128 of `[A-Za-z0-9._:-]`), else agentd
   draws a UUIDv7 from the server's id source; it is echoed on every `/v1/ops` answer while the event log is
   on.

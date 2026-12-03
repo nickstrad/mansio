@@ -36,7 +36,6 @@ out/
 *.sqlite3
 *.db
 *.db3
-*.s3db
 *.sl3
 *.sqlite-wal
 *.sqlite-shm
@@ -52,13 +51,10 @@ out/
 *-journal
 
 # ---------------------------------------------------------------------------
-# Runtime data, backups, snapshots, object store
 # ---------------------------------------------------------------------------
 data/
 data-*/
 .data/
-object-store/
-object_store/
 objects/
 objstore/
 store/
@@ -84,8 +80,6 @@ temp/
 credentials
 secrets.*
 
-# `make platform-up` state (binaries, dev CA, keys, secrets, daemon data); `make platform-down` deletes it
-.platform/
 
 # ---------------------------------------------------------------------------
 # Test coverage
@@ -162,15 +156,11 @@ agent-work/*
 # ---------------------------------------------------------------------------
 # Go command binaries built in place (`go build` inside server/cmd/<name>)
 # ---------------------------------------------------------------------------
-server/cmd/*/mansioctl
 server/cmd/*/agentd
-server/cmd/*/coldload
-server/cmd/*/controld
-server/cmd/*/dbtool
-server/cmd/*/edge
 server/cmd/*/frontbench
 server/cmd/*/sqlbench
-server/cmd/*/wbbench
 
 # Claude Code agent worktrees
 .claude/worktrees/
+
+/.mansio/

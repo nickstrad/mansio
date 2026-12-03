@@ -134,7 +134,7 @@ func TestReadinessProbe(t *testing.T) {
 		failed string
 	}{
 		{"all pass", ok, ""},
-		{"a check fails", front.Check{Name: "s3_breaker", Run: func(context.Context) error { return errors.New("open") }}, "s3_breaker"},
+		{"a check fails", front.Check{Name: "db_canary", Run: func(context.Context) error { return errors.New("open") }}, "db_canary"},
 		{"a check panics", front.Check{Name: "bug", Run: func(context.Context) error { panic("boom") }}, "bug"},
 		{"a check ignores ctx", front.Check{Name: "stuck", Run: func(context.Context) error { time.Sleep(time.Second); return nil }}, "probe"},
 	}

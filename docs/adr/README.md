@@ -13,6 +13,6 @@
 | [0009](0009-ir-is-the-app-wire.md)                  | The intermediate representation (IR) is the only app wire; handlers run in the SDK |
 | [0010](0010-compiler-port-with-ts-oracle.md)        | Compiler ported to Go; the TS compiler is the oracle (vectors)                     |
 | [0011](0011-database-identity-and-client-ids.md)    | `(tenant, app)` identifies a database; client ids are UUIDv7                       |
-| [0012](0012-single-node-auth-port.md)               | Single node: agentd checks credentials; multi-node: controld                       |
 | [0013](0013-go-server-replaces-deno-platform.md)    | The Go server replaces the Deno platform (IR-6)                                    |
 | [0014](0014-request-log-without-an-offline-tool.md) | The request log is shipped, not analysed by an offline tool                        |
+| [0015](0015-single-node-sqlite.md)                  | One Go node, direct SDK requests, and local SQLite files                           |

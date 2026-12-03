@@ -34,7 +34,7 @@ async function serveTwoEntryCatalog(page: Page) {
 test("the site opens on main and lists only main", async ({ page }) => {
   await page.goto("./");
   await expect(page).toHaveURL(new RegExp(`#/architectures/${MAIN}/diagrams/context$`));
-  await expect(page.getByRole("heading", { level: 1, name: "mansio Go platform: context" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: main.title })).toBeVisible();
   await expect(page.locator(canvas)).toHaveCount(1);
   await expect(picker(page)).toHaveValue(MAIN);
   await expect(picker(page).getByRole("option")).toHaveText([main.title]);
@@ -46,7 +46,7 @@ test("a deep link to a diagram reloads to the same diagram, and Back returns", a
   await page.goto(`./#/architectures/${MAIN}/diagrams/components`);
   const heading = page.getByRole("heading", {
     level: 1,
-    name: "agentd: admission, IR and per-database execution",
+    name: "Go server components",
   });
   await expect(heading).toBeVisible();
   await page.reload();

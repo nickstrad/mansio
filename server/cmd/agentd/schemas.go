@@ -3,39 +3,20 @@ package main
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 
 	"github.com/nickstrad/mansio/server/internal/docexec"
+	"github.com/nickstrad/mansio/server/internal/docschema"
 	"github.com/nickstrad/mansio/server/internal/errs"
 	"github.com/nickstrad/mansio/server/internal/front"
-	"github.com/nickstrad/mansio/server/internal/placement/pg"
-	"github.com/nickstrad/mansio/server/internal/schemareg"
 )
 
-// validSchema is the registry client's Validate hook: a fetched text must be a valid schema in fingerprint
-// form (docexec.CanonicalText), or the agent refuses to create databases from it.
-func validSchema(_ string, text []byte) error { return docexec.CanonicalText(string(text)) }
+var appName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,55}$`)
 
-// registrySchemas is the front's SchemaSource over controld's registry (durable mode, schemas_url).
-type registrySchemas struct{ c *schemareg.Client }
-
-func (r registrySchemas) Schema(ctx context.Context, app, fingerprint string) (string, error) {
-	text, err := r.c.Get(ctx, app, fingerprint)
-	switch {
-	case err == nil:
-		return text, nil
-	case errors.Is(err, schemareg.ErrNotFound), errors.Is(err, schemareg.ErrInvalid):
-		return "", fmt.Errorf("%w: %w", front.ErrSchemaUnknown, err)
-	case errors.Is(err, schemareg.ErrUnavailable):
-		return "", fmt.Errorf("%w: %w", front.ErrUnavailable, err)
-	}
-	return "", err // the caller's ctx ended
-}
-
-// dirSchemas is static mode's registry (schemas_dir): every schema read at start, by app and fingerprint.
+// dirSchemas is the local schema registry (schemas_dir): every schema read at start, by app and fingerprint.
 type dirSchemas map[[2]string]string
 
 func (d dirSchemas) Schema(_ context.Context, app, fingerprint string) (string, error) {
@@ -59,7 +40,7 @@ func loadSchemaDir(dir string) (front.SchemaSource, error) {
 	out := dirSchemas{}
 	for _, f := range files {
 		app := filepath.Base(filepath.Dir(f))
-		if !pg.ValidName(app) {
+		if !appName.MatchString(app) {
 			return nil, errs.Wrap(module, nil, "schemas_dir: %q is not an app name ([a-z0-9][a-z0-9_-]{0,55})", app).With("path", f)
 		}
 		raw, err := os.ReadFile(f)
@@ -70,7 +51,7 @@ func loadSchemaDir(dir string) (front.SchemaSource, error) {
 		if err := docexec.CanonicalText(string(text)); err != nil {
 			return nil, errs.Wrap(module, err, "schemas_dir: not a schema in fingerprint form (JSON.stringify of the schema)").With("path", f)
 		}
-		out[[2]string{app, schemareg.Fingerprint(text)}] = string(text)
+		out[[2]string{app, docschema.Fingerprint(string(text))}] = string(text)
 	}
 	return out, nil
 }

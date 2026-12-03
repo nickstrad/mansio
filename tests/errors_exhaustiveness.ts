@@ -50,9 +50,7 @@ const statusByTag: Record<E.PlatformError["_tag"], number> = {
   NonSerializableResultError: 500,
   StorageError: 500,
   ReaderError: 500,
-  BackupError: 500,
   IpcError: 502,
-  ObjectStoreError: 502,
   StatementDeadlineError: 504,
 };
 
@@ -80,8 +78,6 @@ type FrozenPlatformTags =
   | "NonSerializableResultError"
   | "ReaderError"
   | "IpcError"
-  | "ObjectStoreError"
-  | "BackupError"
   // An unbounded statement stopped at its deadline (ADR 0008).
   | "StatementDeadlineError";
 
@@ -90,15 +86,14 @@ type _TagsAreExactly = Expect<Equals<E.PlatformError["_tag"], FrozenPlatformTags
 /** The never-served tags, kept out of `PlatformError` so `toHttpStatus` can never be asked for one. */
 type _NeverServedTags = Expect<
   Equals<
-    E.StartupError["_tag"] | E.CliError["_tag"] | E.ClientError["_tag"],
-    "ConfigError" | "SchemaDriftError" | "RestoreError" | "RemoteError" | "Unavailable"
+    E.StartupError["_tag"] | E.ClientError["_tag"],
+    "ConfigError" | "SchemaDriftError" | "RemoteError" | "Unavailable"
   >
 >;
 type _StartupIsNotServed = Expect<Equals<Extends<E.StartupError, E.PlatformError>, false>>;
 type _ClientIsNotServed = Expect<Equals<Extends<E.ClientError, E.PlatformError>, false>>;
-type _CliIsNotServed = Expect<Equals<Extends<E.CliError, E.PlatformError>, false>>;
 type _AnyErrorCoversEverything = Expect<
-  Extends<E.PlatformError | E.StartupError | E.CliError | E.ClientError, E.AnyError>
+  Extends<E.PlatformError | E.StartupError | E.ClientError, E.AnyError>
 >;
 
 // --- 3. a foreign tag is rejected ------------------------------------------
@@ -168,7 +163,6 @@ export type Assertions = [
   _NeverServedTags,
   _StartupIsNotServed,
   _ClientIsNotServed,
-  _CliIsNotServed,
   _AnyErrorCoversEverything,
   _DbIsMutationPlusQueryPlusDeadline,
   _MutationIsADbError,

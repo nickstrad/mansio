@@ -8,7 +8,7 @@ import (
 	"github.com/nickstrad/mansio/server/internal/actor"
 )
 
-// Admitter is the ownership port: internal/owner implements it through an adapter.
+// Admitter is the local database admission port.
 type Admitter interface {
 	// Admit lets one request for db at the ticket's epoch in, or refuses it.
 	//
@@ -91,28 +91,11 @@ type Executor interface {
 	Exec(ctx context.Context, c Call) (Reply, error)
 }
 
-// Host finds the actor that serves a database on this VM. StaticHost is the simple one; writeback's virtual-actor
-// host (internal/vactor) plugs in through an adapter later.
+// Host finds the actor that serves a database on this VM. StaticHost serves the local database actors.
 type Host interface {
 	// Lookup returns db's started actor, or an error wrapping ErrUnknownDB.
 	Lookup(ctx context.Context, db string) (*actor.Actor, error)
 }
-
-// Credentials is the single-node auth port for /v1/ops (ADR 0012): a bearer that is not a ticket (an app token, a
-// tenant API key, a session) is checked here. The tenant comes from the credential; the request body's db.tenant is
-// ignored.
-type Credentials interface {
-	// Authenticate returns the tenant and a log subject for token used with app.
-	//
-	//	post: err == nil ⇒ tenant != ""
-	//	post: err != nil ⇒ an *AuthError, errors.Is(err, ErrUnavailable), or ctx's error; anything else is internal
-	Authenticate(ctx context.Context, token, app string) (tenant, sub string, err error)
-}
-
-// AuthError is a refused credential (wire tag AuthError, 401). Reason is "missing", "malformed" or "mismatch".
-type AuthError struct{ Reason string }
-
-func (e *AuthError) Error() string { return "front: credential refused (" + e.Reason + ")" }
 
 // QuotaError: the request would create a database past a cap (wire tag QuotaExceeded, 429; not retried).
 // Scope is "agent" or "tenant"; Limit the cap.

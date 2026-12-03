@@ -118,7 +118,7 @@ func TestPipelineWireCodes(t *testing.T) {
 			}
 		}},
 		{"unavailable from the executor (storage down)", func(t *testing.T, r *rig) front.Input {
-			r.ex.Set(func(e *fronttest.Executor) { e.Err = fmt.Errorf("%w: s3 breaker open", front.ErrUnavailable) })
+			r.ex.Set(func(e *fronttest.Executor) { e.Err = fmt.Errorf("%w: database unavailable", front.ErrUnavailable) })
 			return front.Input{Ticket: r.tok(t, "db-1", nil), Body: put(9)}
 		}, front.Unavailable, 503, func(t *testing.T, o front.Output) {
 			if o.Resp.Ambiguous {

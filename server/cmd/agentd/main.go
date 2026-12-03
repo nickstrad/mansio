@@ -2,19 +2,9 @@
 // verification, admission and the wire codes of internal/front. Requests use the INTERNAL, TRUSTED-CALLER
 // protocol (parameterized SQL); see package front.
 //
-// Two modes. Durable (an "s3" section): databases live in S3 behind a virtual-actor
-// host (internal/vactor), ownership is the owner table (internal/owner) over a single-node placement authority
-// (internal/placement/file), and the control plane calls Claim, Fence, Forget and Health on the lifecycle
-// listener (control.go). Static (db_dir; benchmarks): the *.db files in one directory at fixed epochs.
+// Serve local SQLite databases with tickets verified against a local public key file.
 //
 //	agentd -config configs/agentd/local.json [-addr-file path] [-check] [-dev]
-//
-// -dev allows what only a developer laptop may do: durable mode over plain-HTTP S3 (s3.secure false; refused
-// otherwise: TLS outside a laptop), a plain-HTTP keys_url, and the claim's "create" stand-in (control.go).
-//
-// Ticket keys come from keys_file (static; dev and benches) or keys_url (controld's GET /v1/keys, refetched
-// every keys_refresh and cached in keys_file; keys.go). An optional admin
-// listener (admin_listen, loopback only) serves the runtime controls of admin.go; `mansioctl agent` is its client.
 //
 // Exit codes: 0 stopped cleanly after SIGINT/SIGTERM (drained), 1 failed (message and log ID on stderr; this
 // includes a shutdown that did not finish cleanly: a drain cut off at drain_timeout, or databases not closed within
@@ -42,17 +32,13 @@ import (
 	"time"
 
 	"github.com/nickstrad/mansio/server/internal/actor"
-	"github.com/nickstrad/mansio/server/internal/agentglue"
-	"github.com/nickstrad/mansio/server/internal/breaker"
 	"github.com/nickstrad/mansio/server/internal/errs"
 	"github.com/nickstrad/mansio/server/internal/eventlog"
 	"github.com/nickstrad/mansio/server/internal/front"
 	"github.com/nickstrad/mansio/server/internal/logx"
 	"github.com/nickstrad/mansio/server/internal/metrics"
 	"github.com/nickstrad/mansio/server/internal/panicx"
-	"github.com/nickstrad/mansio/server/internal/slots"
 	"github.com/nickstrad/mansio/server/internal/ticket"
-	"github.com/nickstrad/mansio/server/internal/vactor"
 )
 
 const (
@@ -75,7 +61,7 @@ func realMain(ctx context.Context, args []string, stderr io.Writer) (code int) {
 	addrFile := fs.String("addr-file", "", "write the query listener's address here once serving, the lifecycle listener's on a second line "+
 		"(the query listener's when they share it) and the admin listener's on a third (if any)")
 	check := fs.Bool("check", false, "validate the config, keys and databases, then exit")
-	dev := fs.Bool("dev", false, "local development: allow plain-HTTP S3 (s3.secure false) and claim's create stand-in")
+	dev := fs.Bool("dev", false, "local development: allow plain HTTP off loopback")
 	if err := fs.Parse(args); err != nil {
 		return exitUsage
 	}
@@ -95,7 +81,7 @@ func realMain(ctx context.Context, args []string, stderr io.Writer) (code int) {
 		return rep.report(err)
 	}
 	cfg.Dev = *dev
-	if err := cfg.checkDev(); err != nil {
+	if err := cfg.checkTLS(); err != nil {
 		return rep.report(err)
 	}
 	level := new(slog.LevelVar)
@@ -105,7 +91,7 @@ func realMain(ctx context.Context, args []string, stderr io.Writer) (code int) {
 	}
 	defer closeLog()
 	rep.log = log
-	keys, fetcher, err := openKeys(ctx, cfg, log)
+	keys, err := loadKeys(cfg.KeysFile)
 	if err != nil {
 		return rep.report(err)
 	}
@@ -113,22 +99,12 @@ func realMain(ctx context.Context, args []string, stderr io.Writer) (code int) {
 	if err != nil {
 		return rep.report(err)
 	}
-	var dbs []string
-	var sec *Secrets
-	if cfg.Durable() {
-		sec, err = loadSecrets(cfg.SecretsFile)
-	} else {
-		dbs, err = listDBs(cfg)
-	}
+	dbs, err := listDBs(cfg)
 	if err != nil {
 		return rep.report(err)
 	}
 	if *check {
-		what := fmt.Sprintf("%d databases", len(dbs))
-		if cfg.Durable() {
-			what = fmt.Sprintf("durable mode, s3 %s bucket %s", cfg.S3.Endpoint, cfg.S3.Bucket)
-		}
-		fmt.Fprintf(stderr, "config ok: vm %s, %s, %d keys (%s)\n", cfg.VM, what, len(keys.KIDs()),
+		fmt.Fprintf(stderr, "config ok: vm %s, %d databases, %d keys (%s)\n", cfg.VM, len(dbs), len(keys.KIDs()),
 			strings.Join(slices.Sorted(slices.Values(keys.KIDs())), ", "))
 		return exitOK
 	}
@@ -136,13 +112,9 @@ func realMain(ctx context.Context, args []string, stderr io.Writer) (code int) {
 		fmt.Fprintln(stderr, "interrupted before serving")
 		return exitInterrupted
 	}
-	a, err := newAgent(cfg, log, keys, dbs, sec)
+	a, err := newAgent(cfg, log, keys, dbs)
 	if err != nil {
 		return rep.report(err)
-	}
-	if fetcher != nil {
-		fetcher.Register(a.reg, "agentd")
-		a.background = append(a.background, fetcher.Run)
 	}
 	a.level = level
 	a.tls = queryTLS
@@ -150,52 +122,24 @@ func realMain(ctx context.Context, args []string, stderr io.Writer) (code int) {
 	return a.serve(ctx, *addrFile, rep, stderr)
 }
 
-// agent is what serve runs: the pipeline, its backend (static or durable mode), the lifecycle endpoints and
-// the background jobs.
+// agent owns the request pipeline, local database actors, and background jobs.
 type agent struct {
 	cfg        *Config
 	log        *slog.Logger
 	srv        *front.Server
-	be         *backend
-	lifecycle  *http.ServeMux              // /livez, /readyz, /healthz, /metrics, control endpoints; on the lifecycle listener
-	reg        *metrics.Registry           // served on /metrics
+	host       *front.StaticHost
+	reg        *metrics.Registry
+	lifecycle  *http.ServeMux              // /livez, /readyz, /healthz, /metrics; on the health listener
 	level      *slog.LevelVar              // the log level; POST /admin/loglevel sets it
 	tls        *tls.Config                 // the query listener's TLS (tls.go); nil = plain HTTP
 	background []func(ctx context.Context) // started once listening; stopped first at shutdown
 	cleanup    func()
 	events     *eventlog.Log // the event log (events.go); nil = none
-	// queryRoutes adds routes beside the front's on the query listener (tenancy's /admin/ and /api/auth/); may be nil.
-	queryRoutes func(mux *http.ServeMux) error
-	tenancy     *tenancyPart // its slot pools exist once queryRoutes mounted them
 }
 
-// backend is what a mode plugs into the pipeline (static: local files, durable: S3 + owner table).
-type backend struct {
-	schemas    front.SchemaSource // creates new databases on /v1/ops (registry or schemas_dir); nil = none
-	admitter   front.Admitter
-	executor   front.Executor
-	ready      func(ctx context.Context) error // the "startup" readiness check
-	pending    func() int                      // databases not served yet since start (metrics)
-	metrics    func(reg *metrics.Registry)
-	routes     func(mux *http.ServeMux, srv *front.Server) // extra lifecycle-listener endpoints; may be nil
-	background []func(ctx context.Context)
-	close      func(ctx context.Context) error // the host.close shutdown phase
-	abort      func()                          // closes everything if serving never started
-	// The admin endpoints' handles (admin.go): the remote-dependency breakers by name, and the host (nil in
-	// static mode: no breaker, fetch-limit or passivate controls).
-	breakers map[string]*breaker.Breaker
-	host     *vactor.Host
-	// limits are the mode's slot pools an operator may resize (POST /admin/limit), by queue name; nil in static mode.
-	limits map[string]*slots.Pool
-	// backup forces a key's write-back and answers its manifest (POST /admin/backup, backup.go); nil in static mode.
-	backup func(ctx context.Context, key string) (backupAnswer, error)
-	// credentialPlace is durable mode's front.OpsConfig.CredentialPlace (tenancy.go); nil in static mode.
-	credentialPlace func(ctx context.Context, db string) (epoch, gen uint64, err error)
-}
-
-// newAgent wires the pipeline. Databases open (static) or reconcile (durable) in the background once serve
-// listens; the canary database opens here, so readiness can run from the start.
-func newAgent(cfg *Config, log *slog.Logger, keys *ticket.KeyRing, dbs []string, sec *Secrets) (*agent, error) {
+// newAgent wires the pipeline. Databases open in the background after the listeners start.
+// The readiness canary opens before serving.
+func newAgent(cfg *Config, log *slog.Logger, keys *ticket.KeyRing, dbs []string) (*agent, error) {
 	events, err := openEventLog(cfg, log)
 	if err != nil {
 		return nil, err
@@ -206,89 +150,14 @@ func newAgent(cfg *Config, log *slog.Logger, keys *ticket.KeyRing, dbs []string,
 		closeEventLog(events, time.Second)
 		return nil, err
 	}
-	canaryHost := front.NewStaticHost(map[string]*actor.Actor{front.CanaryDB: canary})
-	var be *backend
-	if cfg.Durable() {
-		be, err = newDurable(cfg, log, sec, canaryHost)
-	} else {
-		be = newStatic(cfg, log, dbs, canaryHost)
-		be.schemas, err = loadSchemaDir(cfg.SchemasDir)
-	}
+	host := front.NewStaticHost(map[string]*actor.Actor{front.CanaryDB: canary})
+	schemas, err := loadSchemaDir(cfg.SchemasDir)
 	if err != nil {
-		canaryHost.Close()
+		host.Close()
 		cleanCanary()
 		closeEventLog(events, time.Second)
 		return nil, err
 	}
-	srv := front.NewServer(front.Config{
-		Limits: cfg.Limits, Admission: cfg.Admission, DefaultTimeout: cfg.DefaultTimeout.Duration,
-		MaxTimeout: cfg.MaxTimeout.Duration, StmtTimeout: cfg.StatementTimeout.Duration,
-		BodyReadTimeout: cfg.BodyReadTimeout.Duration, WriteGrace: cfg.ReplyGrace.Duration + time.Second,
-	}, ticket.NewCache(ticket.Verifier{Keys: keys, VM: cfg.VM, Skew: cfg.ClockSkew.Duration, MaxTTL: cfg.MaxTicketTTL.Duration}, cfg.TicketCache),
-		agentglue.DepAdmitter{Admitter: be.admitter}, agentglue.DepExecutor{Executor: be.executor}, nil)
-	ten := &tenancyPart{ready: func(context.Context) error { return nil }, close: func() {}}
-	if cfg.Tenancy != nil {
-		if ten, err = newTenancy(cfg, log, be.schemas); err != nil {
-			canaryHost.Close() // static mode: the backend's host
-			cleanCanary()
-			closeEventLog(events, time.Second)
-			return nil, err
-		}
-		if ten.breaker != nil {
-			if be.breakers == nil {
-				be.breakers = map[string]*breaker.Breaker{}
-			}
-			be.breakers["tenancy"] = ten.breaker
-		}
-	}
-	ops := front.OpsConfig{Schemas: be.schemas, SchemaCache: cfg.SchemaCache, Credentials: ten.creds, CredentialEpoch: cfg.DefaultEpoch,
-		CredentialPlace: be.credentialPlace, VerifySlots: cfg.VerifySlots}
-	if events != nil {
-		ops.Observer = opsObserver(events, cfg.EventLog.TraceSQL)
-	}
-	srv.EnableOps(ops)
-	probe := cfg.ReadyTimeout.Duration
-	ready := front.NewReadiness(probe, 3*cfg.ReadyInterval.Duration, nil,
-		front.Check{Name: "startup", Run: be.ready},
-		front.Check{Name: "tenancy", Run: ten.ready},
-		front.Check{Name: "canary", Run: func(ctx context.Context) error { return srv.Canary(ctx, front.CanaryDB, probe*2/3) }},
-		// Remote dependency breakers (S3, placement) never fail readiness: warm traffic still works while they
-		// are open, so an outage must not pull the agent from the load balancer. They are on /metrics instead.
-	)
-	reg := metrics.NewRegistry()
-	metrics.Process(reg)
-	frontMetrics(reg, srv, cfg)
-	lifecycleMetrics(reg, be.pending, ready, time.Now())
-	be.metrics(reg)
-	if cfg.Tenancy != nil {
-		metrics.Queues(reg, ten.pools.Queues)
-	}
-	eventLogMetrics(reg, events)
-	mux := http.NewServeMux()
-	mux.Handle(metricsPath, reg.Handler())
-	mux.Handle(front.HealthPath, front.HealthHandler(srv))
-	mux.Handle(front.LivePath, front.LiveHandler(srv))
-	mux.Handle(front.ReadyPath, front.ReadyHandler(srv, ready))
-	if be.routes != nil {
-		be.routes(mux, srv)
-	}
-	// The event log closes last, after the shutdown phases, with its own fixed 2 s on top of shutdown_budget:
-	// it only writes what is already queued (a buffered file; no remote dependency), and records still queued
-	// at the end are lost, counted, never waited for.
-	cleanup := func() {
-		ten.close()
-		if err := closeEventLog(events, 2*time.Second); err != nil {
-			log.Warn("event log not closed cleanly", "event", "EVENTLOG.CLOSE_FAILED", "error", err.Error())
-		}
-		cleanCanary()
-	}
-	return &agent{cfg: cfg, log: log, srv: srv, be: be, lifecycle: mux, reg: reg, cleanup: cleanup, events: events, queryRoutes: ten.mount, tenancy: ten,
-		background: append(append(be.background, ten.background...),
-			func(ctx context.Context) { ready.Run(ctx, cfg.ReadyInterval.Duration, logReadiness(log)) })}, nil
-}
-
-// newStatic is static mode: the databases in db_dir, opened in the background (startup), owned at fixed epochs.
-func newStatic(cfg *Config, log *slog.Logger, dbs []string, host *front.StaticHost) *backend {
 	host.Expect(dbs...)
 	st := &startup{host: host}
 	table := epochs(dbs, cfg)
@@ -298,18 +167,47 @@ func newStatic(cfg *Config, log *slog.Logger, dbs []string, host *front.StaticHo
 		admitter = creatingAdmitter{Admitter: admitter, table: table, epoch: cfg.DefaultEpoch}
 		lookup = newCreatingHost(host, cfg, dbs)
 	}
-	return &backend{
-		admitter: admitter,
-		executor: front.ActorExecutor{Host: lookup, Grace: cfg.ReplyGrace.Duration},
-		ready:    st.readyCheck,
-		pending:  host.PendingCount,
-		metrics:  func(reg *metrics.Registry) { actorMetrics(reg, host.QueueDepths) },
+	srv := front.NewServer(front.Config{
+		Limits: cfg.Limits, Admission: cfg.Admission, DefaultTimeout: cfg.DefaultTimeout.Duration,
+		MaxTimeout: cfg.MaxTimeout.Duration, StmtTimeout: cfg.StatementTimeout.Duration,
+		BodyReadTimeout: cfg.BodyReadTimeout.Duration, WriteGrace: cfg.ReplyGrace.Duration + time.Second,
+	}, ticket.NewCache(ticket.Verifier{Keys: keys, VM: cfg.VM, Skew: cfg.ClockSkew.Duration, MaxTTL: cfg.MaxTicketTTL.Duration}, cfg.TicketCache),
+		admitter, front.ActorExecutor{Host: lookup, Grace: cfg.ReplyGrace.Duration}, nil)
+	ops := front.OpsConfig{Schemas: schemas, SchemaCache: cfg.SchemaCache}
+	if events != nil {
+		ops.Observer = opsObserver(events, cfg.EventLog.TraceSQL)
+	}
+	srv.EnableOps(ops)
+	probe := cfg.ReadyTimeout.Duration
+	ready := front.NewReadiness(probe, 3*cfg.ReadyInterval.Duration, nil,
+		front.Check{Name: "startup", Run: st.readyCheck},
+		front.Check{Name: "canary", Run: func(ctx context.Context) error { return srv.Canary(ctx, front.CanaryDB, probe*2/3) }},
+	)
+	reg := metrics.NewRegistry()
+	metrics.Process(reg)
+	frontMetrics(reg, srv, cfg)
+	lifecycleMetrics(reg, host.PendingCount, ready, time.Now())
+	actorMetrics(reg, host.QueueDepths)
+	eventLogMetrics(reg, events)
+	mux := http.NewServeMux()
+	mux.Handle(metricsPath, reg.Handler())
+	mux.Handle(front.HealthPath, front.HealthHandler(srv))
+	mux.Handle(front.LivePath, front.LiveHandler(srv))
+	mux.Handle(front.ReadyPath, front.ReadyHandler(srv, ready))
+	// The event log closes last, after the shutdown phases, with its own fixed 2 s on top of shutdown_budget:
+	// it only writes what is already queued (a buffered file; no remote dependency), and records still queued
+	// at the end are lost, counted, never waited for.
+	cleanup := func() {
+		if err := closeEventLog(events, 2*time.Second); err != nil {
+			log.Warn("event log not closed cleanly", "event", "EVENTLOG.CLOSE_FAILED", "error", err.Error())
+		}
+		cleanCanary()
+	}
+	return &agent{cfg: cfg, log: log, srv: srv, host: host, lifecycle: mux, reg: reg, cleanup: cleanup, events: events,
 		background: []func(context.Context){
 			func(ctx context.Context) { st.openAll(ctx, cfg, dbs, log) },
-		},
-		close: host.Shutdown, // queued work is answered (shed), then every database is closed
-		abort: host.Close,
-	}
+			func(ctx context.Context) { ready.Run(ctx, cfg.ReadyInterval.Duration, logReadiness(log)) },
+		}}, nil
 }
 
 // logReadiness logs readiness transitions only, not every probe, so the log stays readable for operators.
@@ -332,7 +230,7 @@ func (a *agent) serve(ctx context.Context, addrFile string, rep reporter, stderr
 	served := false
 	defer func() {
 		if !served { // failed before serving: the shutdown phases never ran
-			a.be.abort()
+			a.host.Close()
 		}
 	}()
 	ln, err := net.Listen("tcp", cfg.Listen)
@@ -344,23 +242,15 @@ func (a *agent) serve(ctx context.Context, addrFile string, rep reporter, stderr
 	protos.SetUnencryptedHTTP2(slices.Contains(cfg.Protocols, "h2c") && a.tls == nil)
 	protos.SetHTTP2(a.tls != nil)
 	handler := front.NewRoutes(srv, log)
-	if cfg.HealthListen == "" || a.queryRoutes != nil {
+	if cfg.HealthListen == "" {
 		mux := http.NewServeMux()
-		if cfg.HealthListen == "" {
-			mux.Handle(front.LivePath, a.lifecycle)
-			mux.Handle(front.ReadyPath, a.lifecycle)
-			mux.Handle(metricsPath, a.lifecycle)
-		}
-		if a.queryRoutes != nil {
-			if err := a.queryRoutes(mux); err != nil {
-				ln.Close()
-				return rep.report(err)
-			}
-		}
+		mux.Handle(front.LivePath, a.lifecycle)
+		mux.Handle(front.ReadyPath, a.lifecycle)
+		mux.Handle(metricsPath, a.lifecycle)
 		mux.Handle("/", handler)
 		handler = mux
 	}
-	// One deadline wrapper around every route on this listener, the tenancy and lifecycle ones included: the
+	// One deadline wrapper around every route on this listener, including health routes: the
 	// server below has no read or write timeout of its own.
 	handler = srv.Deadlines(handler)
 	hs := &http.Server{Handler: handler, Protocols: protos, ReadHeaderTimeout: cfg.ReadHeaderTimeout.Duration,
@@ -411,7 +301,7 @@ func (a *agent) serve(ctx context.Context, addrFile string, rep reporter, stderr
 		"dev", cfg.Dev)
 	fmt.Fprintf(stderr, "agentd: serving on %s\n", addr)
 	a.events.Emit(eventlog.Event{TraceID: lifecycleTrace, Payload: eventlog.Lifecycle{Phase: "startup",
-		Detail: map[string]any{"addr": addr, "vm": cfg.VM, "durable": cfg.Durable()}}})
+		Detail: map[string]any{"addr": addr, "vm": cfg.VM}}})
 	bctx, stopBackground := context.WithCancel(context.Background())
 	var bg sync.WaitGroup
 	for _, job := range a.background {
@@ -432,10 +322,8 @@ func (a *agent) serve(ctx context.Context, addrFile string, rep reporter, stderr
 			return waitCtx(ctx, &bg, "background jobs (startup, readiness) did not stop in time")
 		}},
 		{"front.drain", cfg.DrainTimeout.Duration, func(ctx context.Context) error { return drain(ctx, srv, hs, log) }},
-		// Static: queued work is answered (shed), then every database is closed. Durable: the vactor host writes
-		// back oldest-dirty first within the shutdown budget and keeps the rest locally; the owner table needs no
-		// phase (each of its transitions is durable when made).
-		{"host.close", 0, a.be.close},
+		// Shed queued work and close all SQLite databases.
+		{"host.close", 0, a.host.Shutdown},
 		{"lifecycle.close", 0, func(context.Context) error {
 			for _, s := range servers[1:] {
 				s.Close()
@@ -566,8 +454,7 @@ type reporter struct {
 	stderr io.Writer
 }
 
-var wellFormed = map[string]bool{module: true, "actor": true, "front": true, "vactor": true, "owner": true, "objstore": true,
-	"placement": true, "durable": true, "tenancy": true}
+var wellFormed = map[string]bool{module: true, "actor": true, "front": true}
 
 func (r reporter) report(err error) int {
 	if e, ok := errs.Outermost(err); ok && wellFormed[e.Module] {

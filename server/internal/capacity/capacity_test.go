@@ -10,10 +10,10 @@ import (
 )
 
 func TestSectionAndCheck(t *testing.T) {
-	rows := []capacity.Row{{Queue: "q", Protects: "Postgres", Capacity: "2 (`x`)", Workers: "2 slots", Policy: "shed 503", Deadline: "the request's",
+	rows := []capacity.Row{{Queue: "q", Protects: "SQLite", Capacity: "2 (`x`)", Workers: "2 slots", Policy: "shed 503", Deadline: "the request's",
 		Metric: "`mansio_queue_*{queue=\"q\"}`", Lever: capacity.NoLever, FirstLook: "the store's latency"}}
 	sec := capacity.Section("svc", "team", rows)
-	for _, want := range []string{"| `q`  ", "| Postgres |", "#### svc: `q`", "- Downstream dependency: Postgres", "- Rollback or feature flag: none (config, restart)"} {
+	for _, want := range []string{"| `q`  ", "| SQLite |", "#### svc: `q`", "- Downstream dependency: SQLite", "- Rollback or feature flag: none (config, restart)"} {
 		if !strings.Contains(sec, want) {
 			t.Errorf("section lacks %q:\n%s", want, sec)
 		}

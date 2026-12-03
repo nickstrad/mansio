@@ -11,8 +11,8 @@ import (
 var errSentinel = errors.New("disk full")
 
 func TestWrap(t *testing.T) {
-	low := errs.Wrap("objstore", errSentinel, "cannot download %s", "k").With("bucket", "b")
-	top := errs.Wrap("vactor", low, "cannot activate k; nothing cached, safe to retry")
+	low := errs.Wrap("sqlite", errSentinel, "cannot download %s", "k").With("bucket", "b")
+	top := errs.Wrap("actor", low, "cannot activate k; nothing cached, safe to retry")
 
 	if got, want := top.Error(), "cannot activate k; nothing cached, safe to retry: cannot download k: disk full"; got != want {
 		t.Fatalf("Error() = %q, want %q", got, want)
@@ -30,13 +30,13 @@ func TestWrap(t *testing.T) {
 		t.Fatalf("time not UTC: %v", top.Time.Location())
 	}
 	chain := errs.Chain(top)
-	if len(chain) != 3 || chain[0].Module != "vactor" || chain[1].Misc["bucket"] != "b" || chain[2].Module != "" {
+	if len(chain) != 3 || chain[0].Module != "actor" || chain[1].Misc["bucket"] != "b" || chain[2].Module != "" {
 		t.Fatalf("Chain = %+v", chain)
 	}
 }
 
 func TestOutermost(t *testing.T) {
-	e := errs.Wrap("vactor", nil, "x")
+	e := errs.Wrap("actor", nil, "x")
 	if got, ok := errs.Outermost(e); !ok || got != e {
 		t.Fatal("Outermost rejected a well-formed error")
 	}

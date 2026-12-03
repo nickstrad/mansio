@@ -21,7 +21,7 @@ func TestSpecTable(t *testing.T) {
 		{OK, 200, 0, []error{nil}},
 		{Shed, 503, 1, []error{ErrShed, ErrDraining, fmt.Errorf("%w: actor closed", ErrShed)}},
 		{Unavailable, 503, 1, []error{ErrUnavailable, fmt.Errorf("%w: %w", ErrUnavailable, errors.New("owner: unavailable")),
-			errs.Wrap("agentd", fmt.Errorf("%w: s3 breaker open", ErrUnavailable), "x")}},
+			errs.Wrap("agentd", fmt.Errorf("%w: database unavailable", ErrUnavailable), "x")}},
 		{Expired, 504, 0, []error{ErrExpired, ErrNoReply}},
 		{StmtTimeout, 422, 0, []error{ErrStmtTimeout}},
 		{Aborted, 409, 0, []error{ErrAborted}},
@@ -58,7 +58,7 @@ func TestSpecTable(t *testing.T) {
 // Retry-After is computed: the Spec floor, raised by a hint in the error chain (rounded up to whole seconds),
 // capped at MaxRetryAfter; codes without Retry-After ignore hints.
 func TestRetryAfterIsComputed(t *testing.T) {
-	unavail := fmt.Errorf("%w: s3 breaker open", ErrUnavailable)
+	unavail := fmt.Errorf("%w: database unavailable", ErrUnavailable)
 	tests := []struct {
 		name string
 		code Code

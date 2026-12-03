@@ -7,7 +7,6 @@
  *   functions, schema,                       // values: the client runs the handlers
  *   tenant: "acme", app: "tic-tac-toe",
  *   endpoint: "http://127.0.0.1:7070", token: ticket,       // single node, or:
- *   // locator: { url: "http://controld:7080", apiKey: "mansio_…" },
  * });
  * const { gameId } = yield* client.mutation("createGame", { xPlayer: "ada", oPlayer: "bob" });
  * ```
@@ -60,15 +59,7 @@ import { memoryCache, type ReadCache } from "./cache.ts";
 import { type Guard, type Reads, type ReadSet, Recording, Restart } from "./recording.ts";
 import type { RetryBudget, RetryPolicy } from "./retry.ts";
 import { formatSchemaError, type Schema } from "./schema.ts";
-import {
-  type CallContext,
-  type LocatorOptions,
-  locatorRouter,
-  makeTransport,
-  type Send,
-  staticRouter,
-  type TokenSource,
-} from "./transport.ts";
+import { type CallContext, makeTransport, type Send, staticRouter, type TokenSource } from "./transport.ts";
 
 export type { TokenSource } from "./transport.ts";
 export { schemaFingerprint } from "./fingerprint.ts";
@@ -78,16 +69,14 @@ export interface ClientOptions<F extends Functions> {
   readonly functions: F;
   /** The schema value, in the database's storage layout (`withStorage(schema, "json")` for a json app). */
   readonly schema: Schema;
-  /** The database `(tenant, app)`. On the Deno shim the credentials decide the tenant and this is ignored. */
+  /** The database `(tenant, app)`. */
   readonly tenant: string;
   readonly app: string;
 
-  /** Single node: the base URL `/v1/ops` is served under (agentd `http://host:port`, Deno `…/apps/<app>`). */
+  /** The agentd base URL. */
   readonly endpoint?: string;
-  /** Single node: the bearer, or a function asked per request kind (a ticket minter). */
+  /** The bearer ticket, or a function asked per request kind (a ticket minter). */
   readonly token?: TokenSource;
-  /** Multi-node: controld's locator and an API key; replaces `endpoint` and `token`. */
-  readonly locator?: Omit<LocatorOptions, "tenant" | "app" | "fetch" | "now" | "random">;
 
   /** One call's deadline, ms, across all its requests and handler runs (default 10 000). */
   readonly timeoutMs?: number;
@@ -186,16 +175,14 @@ export function createClient<F extends Functions>(options: ClientOptions<F>) {
   const handlerRetries = options.handlerRetries ?? 4;
   const db = { tenant: options.tenant, app: options.app };
   const cache = options.cache === false ? undefined : options.cache ?? memoryCache();
-  if (!options.transport && !options.locator && !options.endpoint) {
-    throw new TypeError("createClient: give endpoint (single node), locator (multi-node) or transport");
+  if (!options.transport && !options.endpoint) {
+    throw new TypeError("createClient: give endpoint or transport");
   }
   let fingerprint: Promise<string> | undefined;
   const schema = Effect.promise(() => fingerprint ??= schemaFingerprint(options.schema));
 
   const send: Send = options.transport ?? makeTransport({
-    router: options.locator
-      ? locatorRouter({ ...options.locator, ...db, fetch: options.fetch, now, random })
-      : staticRouter(options.endpoint!, options.token ?? ""),
+    router: staticRouter(options.endpoint!, options.token ?? ""),
     retry: options.retry,
     budget: options.budget,
     maxReroutes: options.maxReroutes,

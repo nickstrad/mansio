@@ -16,43 +16,23 @@ Step-by-step setup: [docs/guide.md](docs/guide.md). Learning paths: [docs/learni
 | `core/`                 | Pure code: schema validation, query plans, compilation to SQL (`compile/`), tagged errors, IR types.                                                                                                                                         |
 | `ir/`                   | The IR protocol spec and the shared vectors both implementations are tested against.                                                                                                                                                         |
 | `scripts/explain.ts`    | The compiler's SQL for both layouts (`core/compile/GENERATED_SQL.txt`).                                                                                                                                                                      |
-| `server/`               | The Go server (module `github.com/nickstrad/mansio/server`): `agentd`, `controld`, `edge`, `mansioctl`, `dbtool` and their tests.                                                                                                            |
+| `server/`               | The Go server: `agentd`, the SQLite actor, the IR executor, and tests.                                                                                                                                                                       |
 | `tests/`                | Unit and property suites; `tests/e2e/platform/` is the Go server's conformance suite, driven through the SDK.                                                                                                                                |
 | `perf/`                 | k6 load scripts against agentd's `/v1/ops`. See [perf/README.md](perf/README.md).                                                                                                                                                            |
 | `docs/`                 | The [user guide](docs/guide.md), [learning paths](docs/learning/README.md), ADRs, testing and observability references, design notes, and the architecture diagram site (`docs/pages/`, published at <https://nickstrad.github.io/mansio/>). |
 | `scripts/dev/`          | Scripts that run the CI gate and the e2e suite in Linux containers.                                                                                                                                                                          |
 
-The Go binaries:
-
-- **`agentd`** serves `POST /v1/ops`. In **static mode** it serves the SQLite files of a local directory; in
-  **durable mode** (an `s3` section) each database is a chain of immutable generations in S3, written back
-  periodically and on shutdown. Callers authenticate with Ed25519-signed tickets, or, with a `tenancy`
-  section, with app tokens (`off`), tenant API keys (`api-key`) or API keys plus email/password sessions
-  (`session`). An optional `event_log` section writes the request log.
-- **`controld`** is the control plane for multi-node deployments: placement, the locator, the ticket issuer.
-- **`edge`** is the front door that forwards to agents.
-- **`dbtool`** inspects, verifies, restores and imports the durable copies in S3.
-- **`mansioctl`** is the admin CLI for a running platform: tenants and keys, database and VM lifecycle,
-  limits, and one agent's runtime controls.
-
-The config reference for each is its Go config type (`server/cmd/agentd/config.go`, with one comment per
-field) and the sample configs in `server/configs/`. [server/README.md](server/README.md) describes the
-server's commands and packages.
+The server is `agentd`. Each database is a local SQLite file in `db_dir`. The server uses a local Ed25519
+public key file to verify the client's ticket. See the [quickstart](docs/guide.md) and the
+[agent config reference](server/cmd/agentd/config.go).
 
 ## Verification
 
 ```sh
-scripts/dev/deno-linux.sh 'deno task ci'   # fmt:check, lint, check, test, test:prop
-deno task go:ci                                  # gofmt, go vet, go test -race, go test -tags noassert
-scripts/dev/e2e-linux.sh                   # the e2e suite on Linux, with Postgres and SeaweedFS
-deno task explain > core/compile/GENERATED_SQL.txt            # regenerate the compiler artifact
+deno task test       # TypeScript unit tests
+deno task go:ci      # Go formatting, vet, race, and noassert tests
+deno task e2e        # SDK → agentd → SQLite, with a restart and readback
 ```
-
-Run `deno task ci` through `deno-linux.sh`, which runs a command in a clean Linux container with this checkout
-mounted: natively on macOS one property test (`tests/property/json_number_test.ts`) fails, because SQLite
-there rounds a huge JSON double differently. `e2e-linux.sh` cross-compiles `agentd`, `dbtool`, `controld`,
-`edge` and `mansioctl`, starts Postgres and SeaweedFS sibling containers, and runs `tests/e2e/platform/` in a
-Deno container. [docs/testing.md](docs/testing.md) describes the suites.
 
 ## App-facing client
 
@@ -71,7 +51,6 @@ const client = createPromiseClient({
   app: "tic-tac-toe",
   endpoint: "http://127.0.0.1:7070", // agentd
   token: ticketOrToken, // a string, or a function asked per request kind (a ticket minter)
-  // Multi-node instead of endpoint/token: locator: { url: "http://controld:7080", apiKey: "mansio_…" },
 });
 const { gameId } = await client.mutation("createGame", { xPlayer: "alice", oPlayer: "bob" });
 const game = await client.query("getGame", { gameId });
@@ -79,8 +58,7 @@ await client.mutation("makeMove", { gameId, playerId: "alice", cell: 0, expected
 ```
 
 Names, argument and result types are inferred from the functions object. Calls return promises; `createClient`
-takes the same options and returns Effects, for programs written with Effect. With a `tenancy` section on
-agentd, the credential decides the tenant.
+takes the same options and returns Effects, for programs written with Effect.
 
 How a handler runs: reads asked for together (`db.getMany`, `Effect.all([...], { batching: true })`) are one
 query request, and every later read request carries the preconditions of what the run has read so far, so all
@@ -177,15 +155,8 @@ control is optimistic: the SDK's derived preconditions make a handler that read 
 `ConflictError` and re-run. A statement that runs past agentd's `statement_timeout` is interrupted and the
 request fails with `StatementDeadlineError` (504); nothing changed.
 
-A successful mutation acknowledges the local SQLite commit, not a durable copy. In durable mode the S3 copy
-follows on the write-back schedule (`maintenance.write_back_every`, default 10 s) and on clean shutdown, so a
-host loss can lose acknowledged writes inside that window. The window is about 11 s with the defaults, not 10:
-the setting, plus up to one 1 s maintenance tick, plus the time the copy and upload take. It has no upper
-bound while S3 is unreachable or its breaker is open: write-backs fail fast, the database stays warm and
-writes keep being acknowledged, so the unpublished window is as long as the outage. agentd exports it as
-`mansio_vactor_oldest_dirty_age_seconds` (with `mansio_vactor_dirty`, the number of databases with unpublished
-writes), and `server/deploy/prometheus/backpressure.rules.yml` alerts when it passes 60 s. This is not a
-replicated database.
+A successful mutation acknowledges a commit to the agent's local SQLite database. A restart can read that file
+again. Recovery after losing the disk is future work.
 
 ## Errors
 
@@ -193,19 +164,19 @@ Failures are `{ "error": { "tag", "message", "op"?, "fields"? } }` with the stat
 [`ir/spec/v1.md`](ir/spec/v1.md) §8: 400 `SchemaError`/`CompileError`, 401 `AuthError`/`ticket_invalid`, 404
 `NotFoundError`, 409 `ConflictError`/`SchemaDriftError`/`aborted`, 413 `RequestTooLarge`, 421
 `wrong_owner`/`fenced`, 429 `QuotaExceeded`, 503 `shed`/`unavailable`, 504 `StatementDeadlineError`/`expired`,
-500 for server faults. The SDK retries or reroutes the transient ones itself. Handler-side failures
+500 for server faults. The SDK retries transient failures within its retry budget. Handler-side failures
 (`RuleError`, an app's `ConflictError`) never reach the server; the client reports them with the status the
 server would have used (`core/errors.ts:toHttpStatus`).
 
 ## Observability: the request log and metrics
 
 With an `event_log: { dir, trace_sql }` section, agentd writes its request log: JSON lines (http, handler, tx,
-sql, plus queue, backup and lifecycle) under `<dir>/server/<date>/`, every request's records under its
-`X-Trace-Id`, through a bounded queue that never blocks a request, into files it rolls by hour and size and
-deletes past a size and an age limit. A log collector ships them as they are; `jq` or the `duckdb` CLI read
-them in place. Health and overload are Prometheus metrics on `/metrics`, with `/healthz`, `/livez` and
-`/readyz`. [docs/observability.md](docs/observability.md) is the reference: the record fields, the limits and
-counters, shipping, and worked queries.
+sql, queue and lifecycle) under `<dir>/server/<date>/`, every request's records under its `X-Trace-Id`,
+through a bounded queue that never blocks a request, into files it rolls by hour and size and deletes past a
+size and an age limit. A log collector ships them as they are; `jq` or the `duckdb` CLI read them in place.
+Health and overload are Prometheus metrics on `/metrics`, with `/healthz`, `/livez` and `/readyz`.
+[docs/observability.md](docs/observability.md) is the reference: the record fields, the limits and counters,
+shipping, and worked queries.
 
 ## Tasks
 
@@ -213,28 +184,24 @@ counters, shipping, and worked queries.
 | ------------------------------------------------------- | ------------------------------------------------------------------------------- |
 | `fmt:check`, `lint`, `check`, `test`, `test:prop`, `ci` | Format, lint, types, unit, property, and the aggregate gate.                    |
 | `go:ci`, `ci:all`                                       | The Go checks; both gates.                                                      |
-| `sim:swarm`                                             | The Go server's deterministic-simulation seed swarm (`server/scripts/`).        |
 | `explain`                                               | Compiler output for both layouts; redirect to `core/compile/GENERATED_SQL.txt`. |
 | `perf:smoke`, `perf:load`, `perf:query`, `perf:mixed`   | k6 scenarios against agentd.                                                    |
 
-`deno task e2e` runs the e2e suite directly; it needs Linux, Postgres and S3, which `scripts/dev/e2e-linux.sh`
-provides.
+`deno task e2e` builds and runs agentd locally. See [Testing](docs/testing.md).
 
 ## Deliberate limits
 
 Reactive subscriptions, optimistic UI, durable actions/jobs, automatic schema migrations, range preconditions
 for `find` (IR v1.1), and a query optimizer are not included. Handlers are statically imported modules in the
 caller's process; the server never runs application code. `playerId` in the sample is supplied by the caller,
-not a verified identity. Durability in durable mode is asynchronous write-back with a time window, not
-synchronous replication. Benchmark real workloads rather than assuming every declared index accelerates every
-query.
+not a verified identity.
 
 ## Architecture diagrams site
 
 [`docs/pages/`](docs/pages/README.md) is an interactive C4 viewer of this repo's architecture, rendered from
 converted copies of the Markdown diagrams in [`docs/architecture/`](docs/architecture/README.md) (the source
 of truth; the site's copies may lag them) plus design proposals. It is a separate npm project (Node 22.23.2);
-run it with `cd pages && npm ci && npm run dev`.
+run it with `cd docs/pages && npm ci && npm run dev`.
 
 ## Primary references
 

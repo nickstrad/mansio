@@ -32,11 +32,9 @@ var goldens = []struct {
 	{"tx", Event{TraceID: "t-1", SpanID: "s1", AppID: "a", Payload: Tx{Engine: "sqlite", Outcome: "rollback", Operations: 3,
 		Duration: 2 * time.Millisecond, QueueWait: 500 * time.Microsecond, ErrorTag: "StorageError", ErrorDetail: map[string]any{"reason": "x"}}}},
 	{"queue drop report", Event{Level: Warn, TraceID: SinkTraceID, Payload: Queue{Queue: "events", Depth: 10, Cap: 10, Event: "dropped", Dropped: 3}}},
-	{"lifecycle with S3 secrets", Event{TraceID: "t-1", Payload: Lifecycle{Phase: "startup", Detail: map[string]any{
+	{"lifecycle with redacted secrets", Event{TraceID: "t-1", Payload: Lifecycle{Phase: "startup", Detail: map[string]any{
 		"url": "https://s3/x?X-Amz-Signature=abc&X-Amz-Credential=def&ok=1", "AWS_SECRET_ACCESS_KEY": "k", "sessionToken": "t",
 		"list": []any{"a b", map[string]any{"Cookie": "c"}}}}}},
-	{"backup with absent optionals", Event{TraceID: "t-1", AppID: "a", Payload: Backup{Phase: "publish-latest", Emitter: "backups", RunID: "r1",
-		Bytes: -1, Attempts: -1, Duration: 3 * time.Millisecond, Outcome: "ok"}}},
 	{"lifecycle with JS whitespace, case folding, key order and numbers", Event{TraceID: "t-1", Payload: Lifecycle{Phase: "js-semantics", Detail: map[string]any{
 		"lineSeparator": "Bearer\u2028SECRET1", "nbsp": "Bearer\u00a0SECRET2", "verticalTab": "Bearer\vSECRET3", "bom": "Bearer\ufeffSECRET4",
 		"ideographic": "Bearer\u3000SECRET5", "amzNbsp": "u?X-Amz-Signature=x\u00a0kept", "longS": "X-Amz-\u017fignature=kept",

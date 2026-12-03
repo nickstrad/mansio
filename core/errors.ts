@@ -65,21 +65,8 @@ export type IpcFailure =
 /** Why a configuration value was rejected at startup. */
 export type ConfigFailure = "missing" | "malformed" | "out-of-range" | "inconsistent";
 
-/** Why an object-store key was rejected. Keys are platform-generated, never caller-supplied. */
-/** Why a restore run refused to continue. */
-export type RestoreFailure = "usage" | "would-overwrite" | "invalid-manifest" | "checksum-mismatch";
-
 /** The two kinds of handler. Mirrors `sdk/functions.ts`'s `Kind` without importing it. */
 export type HandlerKind = "query" | "mutation";
-
-/** The backup phases, in the order `Backups.take` performs them. */
-export type BackupPhase =
-  | "snapshot"
-  | "verify"
-  | "hash"
-  | "put-object"
-  | "put-manifest"
-  | "publish-latest";
 
 // ---------------------------------------------------------------------------
 // Request and plan errors (pure; raised from `core/`)
@@ -276,33 +263,6 @@ export class IpcError extends Data.TaggedError("IpcError")<{
 }> {}
 
 // ---------------------------------------------------------------------------
-// Object store and backups
-// ---------------------------------------------------------------------------
-
-/** A local or S3 object operation failed. `status` is set only for HTTP transports. */
-export class ObjectStoreError extends Data.TaggedError("ObjectStoreError")<{
-  readonly operation: "put" | "get";
-  readonly key: string;
-  readonly status?: number;
-  readonly detail?: string;
-  readonly cause?: unknown;
-}> {}
-
-/** A backup run failed at a named phase. */
-export class BackupError extends Data.TaggedError("BackupError")<{
-  readonly appId: string;
-  readonly phase: BackupPhase;
-  readonly detail?: string;
-  readonly cause?: unknown;
-}> {}
-
-/** A restore run refused to continue (the removed Deno platform's restore script; now unused). CLI-only. */
-export class RestoreError extends Data.TaggedError("RestoreError")<{
-  readonly reason: RestoreFailure;
-  readonly detail?: string;
-}> {}
-
-// ---------------------------------------------------------------------------
 // Startup and client
 // ---------------------------------------------------------------------------
 
@@ -407,21 +367,16 @@ export type PlatformError =
   | HandlerKindMismatch
   | AuthError
   | RequestTooLarge
-  | IpcError
-  | ObjectStoreError
-  | BackupError;
+  | IpcError;
 
 /** Fails layer construction. The process does not start, so no status is ever needed. */
 export type StartupError = ConfigError | SchemaDriftError;
-
-/** Raised by `scripts/`. Reported on stderr with a non-zero exit code, never served. */
-export type CliError = RestoreError;
 
 /** Raised inside an SDK consumer's process by `sdk/client.ts`. */
 export type ClientError = RemoteError | Unavailable;
 
 /** Every error this repo defines. */
-export type AnyError = PlatformError | StartupError | CliError | ClientError;
+export type AnyError = PlatformError | StartupError | ClientError;
 
 // ---------------------------------------------------------------------------
 // HTTP status mapping
@@ -473,12 +428,10 @@ export function toHttpStatus(error: PlatformError): number {
     case "NonSerializableResultError":
     case "StorageError":
     case "ReaderError":
-    case "BackupError":
       return 500;
 
     // 502 — a dependency this server talks to is at fault.
     case "IpcError":
-    case "ObjectStoreError":
       return 502;
 
     // 504 — a statement ran past its deadline and was interrupted (ADR 0008).

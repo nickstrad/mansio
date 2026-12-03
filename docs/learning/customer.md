@@ -18,33 +18,19 @@ to run, read or try, followed by why it matters. Paths are from the repo root. S
    This tic-tac-toe app is a complete example of what you will write. Notice there is no SQL, no connection
    and no transaction code anywhere in it.
 
-3. Run `make platform-up` and read what it prints; leave it running. (It needs Docker, Go, `jq` and
-   `openssl`.)
+3. Follow the [local guide](../guide.md) to start agentd. Leave it running for the examples below.
 
-   It starts a full local platform and proves it with one write and one read through the SDK. This is the
-   quickest way to have something real to call. `make platform-down` removes it when you are done.
-
-4. Read `scripts/platform/smoke.ts`.
-
-   It is the shortest complete client program in the repo: create a client, call a mutation, call a query. It
-   also plays four moves and counts round trips, which previews Phase 3.
+4. Read [the demo client](../../scripts/local-demo.ts). It signs a local ticket, creates a client, and calls a
+   query or mutation.
 
 ## Phase 2: Write and call your own handlers
 
-5. Follow `docs/guide.md` from "Installation" through "Configure and start agentd".
+5. Create a game with `deno task demo create` and read it with `deno task demo get GAME_ID`.
 
-   One agentd with app tokens is the simplest server to develop against. Doing the setup by hand once shows
-   you what a "database" is here: one SQLite file per tenant and app.
+6. Restart agentd and read the same game. Each tenant and application pair is stored in one SQLite file.
 
-6. Do the "SDK walkthrough" in `docs/guide.md`: save the `guide.ts` module and run it.
-
-   You create a game, read it, make a move, and deliberately break a rule. This is the full loop of an
-   application call, including how an error comes back.
-
-7. Read "Core concepts" in `docs/guide.md`.
-
-   It defines a document (`_id`, `_creationTime`, `_version`), the two storage layouts, and what a schema
-   fingerprint is. `SchemaDriftError` will make sense after this.
+7. Read "Two physical layouts, same logical schema" in `README.md` for schema fingerprints and the two
+   supported SQLite layouts.
 
 8. Read `sdk/schema.ts` and `sdk/functions.ts` (the exports and their comments).
 
@@ -58,7 +44,7 @@ to run, read or try, followed by why it matters. Paths are from the repo root. S
    fields, cursors), so you can design around it.
 
 10. Add a handler of your own to `examples/tic-tac-toe/functions.ts` (for example a `resignGame` mutation or a
-    `gamesByPlayer` query) and call it from `guide.ts`.
+    `gamesByPlayer` query) and call it from a copy of `scripts/local-demo.ts`.
 
     Writing one handler teaches more than reading ten. If the types guide you to the right call without the
     docs, the SDK is doing its job.
@@ -121,60 +107,14 @@ to run, read or try, followed by why it matters. Paths are from the repo root. S
     key cases: `expired` is final, and no answer at all is retried but "may have applied". A `ConflictError`
     your own handler raises is not in the table: it is yours to handle (`sdk/client.ts`).
 
-20. Stop agentd (`kill -9`), make a call from `guide.ts`, and look at the error you get.
+20. Stop agentd, run `deno task demo create`, and look at the error you get.
 
     After about two seconds of retries you get `Unavailable` with `code: "transport"` and
     `mayHaveApplied: true` (the flag is conservative: it is set whenever nothing answered). Seeing it once
     tells you what to catch in production. The SDK's own retries of one commit keep its request id, so they
     apply at most once; a new call from your code gets a new id and is a new write.
 
-21. Read "Authentication and tenancy" in `docs/guide.md`.
+21. Read "SDK walkthrough" in `docs/guide.md`.
 
-    It lists the credentials a single agentd accepts: a ticket, an app token, a tenant API key or a session.
-    The credential decides the tenant. Multi-node deployments authenticate at controld instead, with a locator
-    URL plus API key (next step).
-
-22. Point `guide.ts` at the platform from step 3: replace `endpoint`/`token` with
-    `locator: { url: "https://127.0.0.1:27080", apiKey, create: true, edge: "https://127.0.0.1:27443" }`, set
-    `tenant` to your tenant id and `schema` to `withStorage(schema, "columns")`, and run it with
-    `DENO_CERT=.platform/tls/ca.pem`. `scripts/platform/smoke.ts` shows the three things to do first: create a
-    tenant, get an API key, and register the app's schema at controld.
-
-    This is how a production client connects: it asks the locator once where the database lives, caches the
-    answer and goes direct. Your handler code does not change at all.
-
-## Phase 5: See what your app did
-
-23. Pass a trace id as the third argument of a `query` or `mutation` call, then follow "Observability" in
-    `docs/guide.md` to find it in agentd's request log:
-    `jq -c 'select(.traceId == "<yours>")' <event_log dir>/server/*/*.jsonl`.
-
-    Every request of one call carries the same trace id, and with `trace_sql` on you can see the SQL your
-    handler caused. This is the main tool for answering "why was that call slow?".
-
-24. Run `deno task explain` and read its output.
-
-    It prints the plan, the table and index DDL, and the compiled SQL for one sample `find` (games by status,
-    newest first) in both layouts. To see your own query, change the `db.find(...)` line in
-    `scripts/explain.ts` and run it again.
-
-25. Open <https://nickstrad.github.io/mansio/> and read the `context`, `containers` and `caller-components`
-    views.
-
-    Now that you have used every part, the diagram shows where your process ends and the platform begins. If
-    you want to go deeper, continue with the [developer](developer.md) path.
-
-## Phase 6: Check yourself
-
-26. Without notes, answer: two users call `makeMove` on the same game at the same moment. What does each one
-    get back, and how many times did each handler run?
-
-    A full answer uses the version precondition, the conflict answer with current state, and the re-run. If it
-    is fuzzy, reread steps 12 to 14.
-
-27. Without notes, answer: your mutation's call returned `Unavailable` with `mayHaveApplied: true`. What do
-    you do?
-
-    The write may or may not have committed, and calling again is a new write. Read the state and decide, or
-    design the mutation so a second application is refused (as `makeMove` does with `expectedVersion`). This
-    is the difference between a correct app and one that double-writes.
+    The developer configures the SDK with an endpoint and a ticket for the local database. See the
+    [quickstart](../guide.md) for the runnable example.

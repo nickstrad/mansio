@@ -13,7 +13,7 @@ import (
 	"github.com/nickstrad/mansio/server/internal/sqlitedsn"
 )
 
-// Commits and Snapshot are the additive hooks vactor's write-back uses.
+// Commits and Snapshot test local SQLite snapshots and commit counting.
 
 func TestCommitsCountsOnlyCommittedWriteTransactions(t *testing.T) {
 	for _, tc := range []struct {

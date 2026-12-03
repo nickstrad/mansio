@@ -41,8 +41,8 @@ describe.each(all.map(({ id }) => id))(
     const dynamics = bundle.diagrams.filter((d): d is DiagramOf<"dynamic"> => d.kind === "dynamic");
     const cases = dynamics.map((d) => [d.id, d] as const);
 
-    it("draws the query and database-move flows", () => {
-      expect(dynamics.map((d) => d.id)).toEqual(expect.arrayContaining(["query-flow", "database-move"]));
+    it("draws the query and mutation flows", () => {
+      expect(dynamics.map((d) => d.id)).toEqual(expect.arrayContaining(["query-flow", "mutation-flow"]));
     });
 
     it.each(cases)(

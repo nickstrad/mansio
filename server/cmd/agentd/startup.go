@@ -19,8 +19,7 @@ import (
 )
 
 // startup opens the databases while the agent already serves: each database is served the
-// moment it is open; until then the host refuses it unavailable (503 + Retry-After; StaticHost.Expect). Static mode
-// only; durable mode reconciles with owner.Table.ReconcileUntilDone instead (durable.go).
+// moment it is open; until then the host refuses it unavailable (503 + Retry-After; StaticHost.Expect).
 type startup struct {
 	host      *front.StaticHost
 	firstDone atomic.Bool // every database was tried once

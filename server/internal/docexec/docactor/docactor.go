@@ -71,7 +71,7 @@ func (c *Call) Fn(t *actor.Tx) (actor.Output, error) {
 		x = c.Wrap(x)
 	}
 	st := c.state
-	st.Floor = docexec.VersionFloor(t.Incarnation())
+
 	answer, err := docexec.Run(x, st, c.Req, c.IDs)
 	if err != nil {
 		return actor.Output{}, err

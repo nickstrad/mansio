@@ -1,6 +1,4 @@
-// Package tlsx loads the TLS material the services share: a server certificate (agentd's query listener, the
-// edge, controld's API) and a private CA bundle (the edge → agent hop, clients of controld, frontbench). An adapter: it reads files; callers wrap
-// its errors in their own module (errs.Wrap), so it has no error module of its own.
+// Package tlsx loads TLS certificates and optional private certificate authorities.
 package tlsx
 
 import (
@@ -12,8 +10,7 @@ import (
 	"os"
 )
 
-// Files is a server certificate and its key (PEM): the "tls" section of agentd's, the edge's and controld's
-// configs.
+// Files names a server certificate and key in PEM format.
 type Files struct {
 	CertFile string `json:"cert_file"`
 	KeyFile  string `json:"key_file"`

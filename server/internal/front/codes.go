@@ -113,12 +113,12 @@ type Wire struct {
 var Spec = map[Code]Wire{
 	OK:            {200, 0, ActDone, "done (duplicate=true: this request_id was applied before; count is the original's)"},
 	Shed:          {503, 1, ActRetry, "nothing ran; retry after Retry-After with backoff and jitter"},
-	Unavailable:   {503, 1, ActRetry, "nothing ran; a dependency is down or recovering: retry after Retry-After with backoff and jitter"},
+	Unavailable:   {503, 1, ActRetry, "nothing ran; the database is unavailable: retry after Retry-After with backoff and jitter"},
 	Expired:       {504, 0, ActFail, "the deadline is spent, so a client library does not retry it; the caller may, with a fresh deadline (ambiguous=true: a write may have committed, keep the same request_id)"},
 	StmtTimeout:   {422, 0, ActFail, "nothing changed; do not retry unchanged (the statement is too slow for the limit)"},
 	Aborted:       {409, 0, ActRetry, "nothing changed; safe to retry at once"},
-	WrongOwner:    {421, 0, ActReroute, "re-resolve the database (locator), then retry with the new ticket"},
-	Fenced:        {421, 1, ActReroute, "re-resolve after Retry-After; the database is moving or suspended"},
+	WrongOwner:    {421, 0, ActReroute, "check the database and ticket epoch against the agent's configuration"},
+	Fenced:        {421, 1, ActReroute, "reserved wire code"},
 	TicketInvalid: {401, 0, ActReroute, "get a new ticket, then retry"},
 	BadRequest:    {400, 0, ActFail, "fix the request; retrying it unchanged fails again"},
 	Internal:      {500, 0, ActFail, "report the log_id; a write may or may not have committed: the caller may retry with the same request_id"},
@@ -127,7 +127,7 @@ var Spec = map[Code]Wire{
 // Sentinels for outcomes produced by the ports and the pipeline. Adapters translate their own errors into these
 // (e.g. the owner adapter maps owner.ErrFenced to ErrFenced) so this package imports no other agent's code.
 //
-// ErrUnavailable: a dependency the request needs (S3, the placement authority, the fetch bulkhead) cannot serve it
+// ErrUnavailable: a dependency the request needs cannot serve it
 // now; nothing ran. It is a system failure, not a bug: 503 + Retry-After, logged at WARN, sampled. Adapters wrap
 // their dependency's sentinel with it (cmd/agentd lists which ones).
 var (
