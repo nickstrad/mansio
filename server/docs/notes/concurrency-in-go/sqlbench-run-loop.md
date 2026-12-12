@@ -5,6 +5,29 @@ How the sqlbench run loop drains, forwards panics, cancels and reports errors un
 
 Code: `internal/bench/run.go`, `cmd/bench/sqlbench/main.go`.
 
+**Why a quiet queue can still have work**
+
+During backoff the worker can be idle and the jobs queue empty. The timer still holds a place in the outstanding count. Handing the job back to the queue must preserve that accounting.
+
+<!-- draw-visual: diagrams/drain-counter.mmd -->
+```text
+┌──────────────┐
+│  Queued job  │
+└───────┬──────┘
+        ▼
+┌──────────────┐
+│Worker attempt│
+└───────┬──────┘
+        ▼
+┌──────────────┐
+│ Retry timer  │
+└───────┬──────┘
+        ▼
+┌──────────────┐
+│ Requeue job  │
+└──────────────┘
+```
+
 - **Drain with one counter.** `outstanding` goes up when a job is queued or a retry timer is armed, and down
   when a worker finishes the job or the timer fires. The run is drained when it reaches 0. This replaces
   polling `inFlight`, `len(jobs)` and a WaitGroup of pending timers, which had gaps between them.

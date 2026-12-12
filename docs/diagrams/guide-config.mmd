@@ -1,0 +1,5 @@
+%% draw-visual: -x 4 -y 1 -p 0
+graph TD
+  A[Demo client] --> B[Signed ticket] --> C[agentd]
+  D[Public key] --> C
+  C --> E[db_dir]

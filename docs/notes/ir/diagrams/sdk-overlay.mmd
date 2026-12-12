@@ -1,0 +1,5 @@
+%% draw-visual: -x 4 -y 1 -p 0
+graph TD
+  A[Server order A B C] --> B[Read three for a limit of two]
+  B --> C[Apply local delete of A]
+  C --> D[Return B and C]

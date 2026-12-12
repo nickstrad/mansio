@@ -107,6 +107,24 @@ The compiler returns SQL text with bound values. It is the oracle for the Go ser
 
 ## A handler run is recorded, then committed once
 
+**Two different retry decisions**
+
+The key distinction is whether the client is resending a commit or recomputing the mutation. A handler rerun
+can change the writes it produces.
+
+<!-- deno-fmt-ignore-start -->
+<!-- draw-visual: diagrams/tour-retry.mmd -->
+```text
+┌───────────────┐    ┌─────────────┐    ┌────────┐
+│Transport retry├───►│  Same body  ├───►│Reuse ID│
+└───────────────┘    └─────────────┘    └────────┘
+
+┌───────────────┐    ┌─────────────┐    ┌────────┐
+│ Guard conflict├───►│Rerun handler├───►│ New ID │
+└───────────────┘    └─────────────┘    └────────┘
+```
+<!-- deno-fmt-ignore-end -->
+
 Source: [sdk/recording.ts](../../sdk/recording.ts).
 
 <!-- deno-fmt-ignore -->

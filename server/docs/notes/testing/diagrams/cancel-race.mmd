@@ -1,0 +1,8 @@
+%% draw-visual:
+sequenceDiagram
+  participant W as Worker
+  participant C as Cancel
+  Note over W: Sees stopping false
+  Note over C: Set stopping true
+  Note over C: Sweep empty map
+  Note over W: Register timer too late

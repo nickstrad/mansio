@@ -1,0 +1,5 @@
+%% draw-visual: -x 4 -y 1 -p 0
+graph LR
+  A[agentd] --> B[Ready for traffic?] --> C[readyz]
+  A --> D[Queues growing?] --> E[metrics]
+  A --> F[One slow call?] --> G[Trace ID in JSONL]

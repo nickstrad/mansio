@@ -25,6 +25,38 @@ to run, read or try, followed by why it matters. Paths are from the repo root. S
 
 ## Phase 2: Write and call your own handlers
 
+**Follow one move**
+
+For a legal move on an uncached game, the handler checks the board in your process. The board update and move
+record commit together. The version guard catches a competing update between reading the board and submitting
+the move.
+
+<!-- deno-fmt-ignore-start -->
+<!-- draw-visual: diagrams/customer-move.mmd -->
+```text
+┌──────────┐     ┌────────┐
+│ Your app │     │ agentd │
+└─────┬────┘     └────┬───┘
+      │               │
+      │ Get game      │
+      ├──────────────►│
+      │               │
+      │ Board and version
+      │◄┈┈┈┈┈┈┈┈┈┈┈┈┈┈┤
+      │               │
+┌────────────┐        │
+│ Check move │        │
+└────────────┘        │
+      │               │
+      │ Guard, patch, insert move
+      ├──────────────►│
+      │               │
+      │ Committed     │
+      │◄┈┈┈┈┈┈┈┈┈┈┈┈┈┈┤
+      │               │
+```
+<!-- deno-fmt-ignore-end -->
+
 5. Create a game with `deno task demo create` and read it with `deno task demo get GAME_ID`.
 
 6. Restart agentd and read the same game. Each tenant and application pair is stored in one SQLite file.

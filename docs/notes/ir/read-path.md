@@ -25,6 +25,37 @@ The SDK unit tests exercise requests, conflicts, and caching. The end-to-end sui
 
 ## Server side
 
+**Why the same document can still be a conflict**
+
+A guarded find depends on a table. In this example the query returns a row that stays unchanged, but another
+writer updates a different row in that table. The table guard protects the result set as a whole.
+
+<!-- deno-fmt-ignore-start -->
+<!-- draw-visual: diagrams/read-conflict.mmd -->
+```text
+┌─────┐     ┌──────────┐
+│ SDK │     │ Database │
+└──┬──┘     └─────┬────┘
+   │              │
+   │ Find games   │
+   ├─────────────►│
+   │              │
+   │ Rows at seq 12
+   │◄┈┈┈┈┈┈┈┈┈┈┈┈┈┤
+   │              │
+   │   ┌──────────────────────┐
+   │   │ Another game changes │
+   │   └──────────────────────┘
+   │              │
+   │ Assert games unchanged since 12
+   ├─────────────►│
+   │              │
+   │ Conflict     │
+   │◄┈┈┈┈┈┈┈┈┈┈┈┈┈┤
+   │              │
+```
+<!-- deno-fmt-ignore-end -->
+
 - `_mansio_changes(table_name, seq)`: the row named `''` is the database's commit sequence, a row per table is
   that table's last change. `docexec.Init` creates it; `docexec.Check` reports whether it exists (one subquery
   on the schema-record read, no extra statement); the first mutation on an older file creates it

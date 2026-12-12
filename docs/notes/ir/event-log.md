@@ -17,6 +17,24 @@ writer behaves under load. Code: `server/internal/eventlog`, `server/internal/fr
 
 ## Decisions
 
+**What happens when the writer falls behind?**
+
+The request path never waits for free space in the event queue. A gap in the log can mean a dropped event.
+Check the drop counter before concluding that the request never ran.
+
+<!-- deno-fmt-ignore-start -->
+<!-- draw-visual: diagrams/event-pressure.mmd -->
+```text
+┌────┐    ┌────┐    ┌───────────────────┐
+│Emit├───►│Room├───►│  Queue for writer │
+└──┬─┘    └────┘    └───────────────────┘
+   │
+   │      ┌────┐    ┌───────────────────┐
+   └─────►│Full├───►│Count dropped event│
+          └────┘    └───────────────────┘
+```
+<!-- deno-fmt-ignore-end -->
+
 - **agentd only writes JSONL.** The envelope, key order, file layout and rolls match the TypeScript event log
   the Deno platform wrote. agentd has no ingest or query endpoint (no `/admin/logs/*` on agentd): that would
   put DuckDB, or a child process, behind a Go endpoint for no gain. Ingesting and querying the files is an

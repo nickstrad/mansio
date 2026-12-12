@@ -1,0 +1,9 @@
+%% draw-visual:
+sequenceDiagram
+  participant S as SDK
+  participant A as Actor
+  S->>A: Mutation X
+  Note over A: Commit change and ID
+  A--xS: Reply lost
+  S->>A: Resend X
+  A-->>S: Stored result, duplicate

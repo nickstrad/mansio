@@ -16,6 +16,34 @@ drain waited for the timer. The delay is full-jittered by default (uniform in [0
 (`retry.HintOf`, `unavailable` in the default `RetryOn`) do not interact: actor errors carry no hint and the
 test sets `RetryOn` explicitly.
 
+**The missing interleaving**
+
+Read downward. In the old implementation both checks could finish before the timer appeared in the map. The extra check under the lock closes that gap.
+
+<!-- draw-visual: diagrams/cancel-race.mmd -->
+```text
+        ┌────────┐     ┌────────┐
+        │ Worker │     │ Cancel │
+        └────┬───┘     └────┬───┘
+             │              │
+  ┌─────────────────────┐   │
+  │ Sees stopping false │   │
+  └─────────────────────┘   │
+             │              │
+             │    ┌───────────────────┐
+             │    │ Set stopping true │
+             │    └───────────────────┘
+             │              │
+             │     ┌─────────────────┐
+             │     │ Sweep empty map │
+             │     └─────────────────┘
+             │              │
+┌─────────────────────────┐ │
+│ Register timer too late │ │
+└─────────────────────────┘ │
+             │              │
+```
+
 **Fix.** Check `stopping` again under `backoffMu` before registering. The run sets `stopping` before the sweep
 takes the lock, so either the sweep sees the backoff or the registration sees `stopping` (and records the
 retry as never sent). Other interleavings were already safe: a timer that fires before the sweep removes

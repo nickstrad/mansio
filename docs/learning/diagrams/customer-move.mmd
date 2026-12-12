@@ -1,0 +1,9 @@
+%% draw-visual:
+sequenceDiagram
+  participant A as Your app
+  participant B as agentd
+  A->>B: Get game
+  B-->>A: Board and version
+  Note over A: Check move
+  A->>B: Guard, patch, insert move
+  B-->>A: Committed

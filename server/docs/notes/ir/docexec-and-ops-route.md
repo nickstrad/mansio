@@ -8,6 +8,33 @@ Spec: [`ir/spec/v1.md`](../../../../ir/spec/v1.md) §6–§8. The actor closures
 
 ## What was built
 
+**Follow one accepted mutation**
+
+The HTTP layer turns the IR request into an actor call. The executor runs the operations inside the transaction supplied by the actor. A successful commit makes the changes visible together.
+
+<!-- draw-visual: diagrams/executor-path.mmd -->
+```text
+┌──────────────────────────┐
+│        HandleOps         │
+└─────────────┬────────────┘
+              ▼
+┌──────────────────────────┐
+│      docactor.Call       │
+└─────────────┬────────────┘
+              ▼
+┌──────────────────────────┐
+│      Database actor      │
+└─────────────┬────────────┘
+              ▼
+┌──────────────────────────┐
+│docexec.Run in transaction│
+└─────────────┬────────────┘
+              ▼
+┌──────────────────────────┐
+│      SQLite commit       │
+└──────────────────────────┘
+```
+
 | Piece      | Where                              | Notes                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | ---------- | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Executor   | `internal/docexec`                 | `Run(tx, schema, req, ids)` (the ops), `CheckExpect`, `Check` (fingerprint vs `_platform_schema`), `Init` (DDL + `_platform_schema`, byte for byte as the TS reference executor did), `Schemas` (decoded-schema cache keyed by text), `Decode`, `CanonicalText` (registry hook), `NewUUIDv7`; port `Tx`/`Rows`. Errors: `*Failure{Err *ir.Error, Cause error}`, `ErrUninitialized`. Domain, imports no adapter; in the det lint list. |

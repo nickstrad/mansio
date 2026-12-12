@@ -1,0 +1,9 @@
+%% draw-visual:
+sequenceDiagram
+  participant S as SDK
+  participant D as Database
+  S->>D: Find games
+  D-->>S: Rows at seq 12
+  Note over D: Another game changes
+  S->>D: Assert games unchanged since 12
+  D-->>S: Conflict

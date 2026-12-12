@@ -1,0 +1,6 @@
+%% draw-visual: -x 4 -y 1 -p 0
+graph TD
+  A[HandleOps] --> B[docactor.Call]
+  B --> C[Database actor]
+  C --> D[docexec.Run in transaction]
+  D --> E[SQLite commit]

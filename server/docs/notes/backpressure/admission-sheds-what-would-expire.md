@@ -22,6 +22,21 @@ decides). If `finish` is past the request's deadline it is shed at once: `shed` 
 
 The rule behind it: a request that cannot finish before its deadline is cheaper to refuse now than to queue.
 
+**When the estimate can save a queue slot**
+
+Assume the queue has space and a capped level has a measured completion rate. A request that would miss the deadline even under that estimate can be refused before it occupies the slot.
+
+<!-- draw-visual: diagrams/admission-time.mmd -->
+```text
+┌───────────────┐    ┌─────────┐    ┌──────────────┐
+│Estimate finish├───►│ Too late├───►│Shed with 503 │
+└───────┬───────┘    └─────────┘    └──────────────┘
+        │
+        │            ┌─────────┐    ┌──────────────┐
+        └───────────►│Time left├───►│Allow queueing│
+                     └─────────┘    └──────────────┘
+```
+
 Fallbacks, all to the old behaviour (queue until the deadline; the fixed caps stay the hard bound): the
 request has no deadline; no level at its cap has a measured rate (the first second of an overload, or a
 database that was idle: a database's and tenant's rate lives only while it holds or queues something).

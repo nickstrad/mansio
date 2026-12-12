@@ -7,6 +7,23 @@ validates them, compiles them to SQLite SQL and runs them with one goroutine per
 
 Step-by-step setup: [docs/guide.md](docs/guide.md). Learning paths: [docs/learning/](docs/learning/README.md).
 
+**Where does the application code run?**
+
+Follow one database operation from left to right. The caller keeps the handler and its business rules. The SDK
+sends document operations to agentd, which owns the SQLite connection.
+
+<!-- deno-fmt-ignore-start -->
+<!-- draw-visual: diagrams/request-path.mmd -->
+```text
+┌──────────────┐    ┌────────────┐    ┌─────────┐    ┌──────┐
+│Handler in SDK├───►│IR over HTTP├───►│Go agentd├───►│SQLite│
+└──────────────┘    └────────────┘    └─────────┘    └──────┘
+```
+<!-- deno-fmt-ignore-end -->
+
+[View the request paths on GitHub](docs/architecture/executions.github.md) or
+[open the interactive architecture viewer](https://nickstrad.github.io/mansio/).
+
 ## Repository layout
 
 | Path                    | What it is                                                                                                                                                                                                                                   |

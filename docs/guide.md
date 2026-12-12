@@ -13,6 +13,32 @@ tickets. Run initialization once. It refuses to overwrite an existing directory.
 
 ## Configure and start agentd
 
+**Which files belong on each side?**
+
+The demo client uses the private key to sign a ticket. The agent verifies that ticket with the public key. The
+database directory holds the state you need after restart.
+
+<!-- deno-fmt-ignore-start -->
+<!-- draw-visual: diagrams/guide-config.mmd -->
+```text
+┌─────────────┐    ┌──────────┐
+│ Demo client │    │Public key│
+└──────┬──────┘    └─────┬────┘
+       ▼                 │
+┌─────────────┐          │
+│Signed ticket│          │
+└──────┬──────┘          │
+       ▼                 │
+┌─────────────┐          │
+│    agentd   │◄─────────┘
+└──────┬──────┘
+       ▼
+┌─────────────┐
+│    db_dir   │
+└─────────────┘
+```
+<!-- deno-fmt-ignore-end -->
+
 ```sh
 (cd server && go run ./cmd/agentd -config ../.mansio/agentd.json)
 ```

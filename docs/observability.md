@@ -10,13 +10,6 @@ agentd tells you what it is doing in three ways:
 - **The operational log**: agentd's own JSON log (`log_file`, default stderr): startup, failures with a log
   ID, degradations. It is not described here.
 
-```text
-SDK call ──X-Trace-Id──> agentd ──Emit (never blocks)──> bounded queue ──> writer ──> <dir>/server/<date>/*.jsonl
-                           │                              full: dropped, counted       │  rolls by hour and size,
-                           │                                                           │  deletes the oldest files
-                           └── /metrics, /healthz, /livez, /readyz                     └──> jq, duckdb, or a log collector
-```
-
 mansio ships no log store, collector or dashboard. The files are plain JSON lines so that whatever the
 deployment already runs (Vector, Fluent Bit, the OpenTelemetry Collector, Promtail, …) can ship them as they
 are; until then, `jq` and the `duckdb` CLI read them in place ([Reading the log](#reading-the-log)). The
@@ -26,6 +19,29 @@ The writer is `server/internal/eventlog` (`record.go` is the record format, `log
 `retention.go` the limits); agentd's use of it is `server/cmd/agentd/events.go`.
 
 ## Enabling it
+
+**Pick the right signal**
+
+Follow the SDK’s `X-Trace-Id` into the request log for a single call. The request path never waits for queue
+space. The writer rotates JSONL files by time and size and removes old files under the retention policy. If
+the queue fills, the agent counts dropped records. Metrics and health endpoints stay separate.
+
+<!-- deno-fmt-ignore-start -->
+<!-- draw-visual: diagrams/observe-route.mmd -->
+```text
+┌──────┐    ┌───────────┐    ┌───────────┐
+│agentd├───►│Event queue├───►│JSONL files│
+└───┬──┘    └───────────┘    └───────────┘
+    │
+    │       ┌───────────┐    ┌───────────┐
+    ├──────►│  Metrics  ├───►│  Scraper  │
+    │       └───────────┘    └───────────┘
+    │
+    │       ┌───────────┐    ┌───────────┐
+    └──────►│   Health  ├───►│   Probes  │
+            └───────────┘    └───────────┘
+```
+<!-- deno-fmt-ignore-end -->
 
 The request log is off until agentd's config has an `event_log` section (`EventLogConfig` in
 `server/cmd/agentd/config.go`):

@@ -1,0 +1,5 @@
+%% draw-visual: -x 4 -y 1 -p 0
+graph TD
+  A[Stop readiness workers] --> B[Drain HTTP]
+  B --> C[Close actors with remaining time]
+  C --> D[Finish logging on separate budget]

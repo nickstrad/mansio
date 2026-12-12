@@ -18,6 +18,32 @@ read-path changes (one snapshot, guarded finds, cached reads), see [the read pat
 
 ## How a mutation becomes one request
 
+**Why a find asks for more rows**
+
+Suppose a pending delete removes the first of three matching documents. A two-row limit would leave only one
+result after applying that delete. Widening the server read by one gives the SDK the replacement row.
+
+<!-- deno-fmt-ignore-start -->
+<!-- draw-visual: diagrams/sdk-overlay.mmd -->
+```text
+┌─────────────────────────────┐
+│      Server order A B C     │
+└──────────────┬──────────────┘
+               ▼
+┌─────────────────────────────┐
+│Read three for a limit of two│
+└──────────────┬──────────────┘
+               ▼
+┌─────────────────────────────┐
+│   Apply local delete of A   │
+└──────────────┬──────────────┘
+               ▼
+┌─────────────────────────────┐
+│        Return B and C       │
+└─────────────────────────────┘
+```
+<!-- deno-fmt-ignore-end -->
+
 1. `client.mutation(name, args)` looks the handler up locally (`UnknownHandlerError` 404 /
    `HandlerKindMismatch` 400) and runs `definition.invoke(recording, args)`.
 2. `recording.get(t, id)`: first time, one query request `[get]`; the answer is the entry's **base** and the

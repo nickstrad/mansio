@@ -9,6 +9,24 @@ Every SQL string and error below is real compiler output (taken 2026-11-05 by ru
 
 ## How the code is written: `Either.gen`
 
+**Where does the filter value go?**
+
+Compare two valid equality filters in the SQLite dialect. Matching null consumes no placeholder, so the next
+bound value still gets the first available slot.
+
+<!-- deno-fmt-ignore-start -->
+<!-- draw-visual: diagrams/compiler-bind.mmd -->
+```text
+┌────────┐    ┌────────┐    ┌─────────────────────┐
+│Equality├───►│  Null  ├───►│       IS NULL       │
+└────┬───┘    └────────┘    └─────────────────────┘
+     │
+     │        ┌────────┐    ┌─────────────────────┐
+     └───────►│Non-null├───►│Placeholder and value│
+              └────────┘    └─────────────────────┘
+```
+<!-- deno-fmt-ignore-end -->
+
 Every function here returns `Either<Value, Error>` and never throws. Inside `Either.gen(function* () { … })`,
 `yield*` on an `Either` either unwraps the `Right` value or stops the whole function and returns that `Left`.
 So `compileSelect` reads top to bottom as a list of checks, and **the first check that fails is the error you

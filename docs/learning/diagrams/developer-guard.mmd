@@ -1,0 +1,9 @@
+%% draw-visual:
+sequenceDiagram
+  participant S as SDK
+  participant G as Go agent
+  S->>G: Get document
+  G-->>S: Version 7
+  Note over S: Compute change
+  S->>G: Assert 7 and patch
+  G-->>S: Success or conflict
